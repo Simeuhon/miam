@@ -269,9 +269,10 @@
   }
 
   // ---------- batch cooking ----------
-  const DEFAULT_KEEP = 3; // jours de conservation au frigo si la recette ne le précise pas
+  const DEFAULT_KEEP = 3; // jours de conservation au frigo après la cuisson, si la recette ne le précise pas
   const dayNum = (d) => Math.round(parseIso(d).getTime() / 86400000);
-  const keepOf = (idea) => Math.max(1, +recipeById(idea?.recipeId)?.keepDays || DEFAULT_KEEP);
+  const keepDaysOf = (r) => (r && r.keepDays != null && r.keepDays !== '' ? Math.max(0, +r.keepDays) : DEFAULT_KEEP); // 0 = à manger le jour même
+  const keepOf = (idea) => keepDaysOf(recipeById(idea?.recipeId));
   const isNoCook = (d) => (state.settings.noCook || []).includes(parseIso(d).getDay());
   // Midi / soir : on cuisine une recette pour plusieurs repas proches (dans sa durée de conservation),
   // en alternant deux plats pour varier (A B A B C D C D…). Les jours sans cuisine ne reçoivent que des restes.
@@ -297,7 +298,7 @@
         if (o) { idea = o.idea; o.left--; o.last = idx; }
         else {
           idea = take();
-          const until = n + keepOf(idea) - 1;
+          const until = n + keepOf(idea); // cuisiné le jour n, mangeable jusqu'à n + conservation
           // Portions en plus pour les repas sans cuisine à venir dans la durée de conservation
           const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until);
           ahead.forEach(([, j]) => reserved.add(j));
@@ -316,10 +317,10 @@
   function isLeftover(k) {
     const s = state.plan.slots[k]; const name = slotName(s || {}); if (!name || mealType(k.split('|')[1]) !== 'repas') return false;
     const keys = slotKeys(); const i = keys.indexOf(k); const n = dayNum(k.split('|')[0]);
-    const keep = Math.max(1, +recipeById(s.recipeId)?.keepDays || DEFAULT_KEEP);
+    const keep = keepDaysOf(recipeById(s.recipeId));
     for (let j = i - 1; j >= 0; j--) {
       const kk = keys[j]; if (mealType(kk.split('|')[1]) !== 'repas') continue;
-      if (n - dayNum(kk.split('|')[0]) >= keep) break;
+      if (n - dayNum(kk.split('|')[0]) > keep) break;
       if (slotName(state.plan.slots[kk] || {}) === name) return true;
     }
     return false;
@@ -824,7 +825,7 @@
         <label>Pour le repas<select data-draft="type">${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${(r.type || 'repas') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Étiquettes<input data-draft="tags" value="${esc((r.tags || []).join(', '))}" placeholder="Rapide, Four…"></label>
       </div>
-      <label style="margin-top:10px">Se conserve (jours, au frigo)<input type="number" min="1" max="10" step="1" inputmode="numeric" data-draft="keepDays" value="${r.keepDays ?? ''}" placeholder="${DEFAULT_KEEP} par défaut"></label>
+      <label style="margin-top:10px">Se conserve au frigo (jours après la cuisson)<input type="number" min="0" max="10" step="1" inputmode="numeric" data-draft="keepDays" value="${r.keepDays ?? ''}" placeholder="${DEFAULT_KEEP} par défaut · 0 = le jour même"></label>
       <h3>Ingrédients</h3>
       <p class="muted" style="margin:-4px 0 8px">La quantité se calcule à partir des besoins de chaque personne : « 100 % des protéines » = toute la part de protéines du repas. Le facteur sert aux équivalences (ex. pommes de terre ×3,5).</p>
       ${r.ingredients.map((ing, i) => {
@@ -1151,7 +1152,7 @@
     } else if (d.change === 'pname') {
       state.profiles[d.p].name = el.value.trim() || state.profiles[d.p].name; save(); render();
     } else if (d.draft) {
-      if (d.draft === 'keepDays') { if (+el.value > 0) ui.draft.keepDays = Math.round(+el.value); else delete ui.draft.keepDays; }
+      if (d.draft === 'keepDays') { if (el.value !== '' && +el.value >= 0) ui.draft.keepDays = Math.round(+el.value); else delete ui.draft.keepDays; }
       else ui.draft[d.draft] = d.draft === 'tags' ? el.value.split(',').map((t) => t.trim()).filter(Boolean) : el.value;
       if (d.draft === 'type') renderSheet();
     } else if (d.ing !== undefined) {
