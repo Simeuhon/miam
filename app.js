@@ -125,7 +125,7 @@
   // L'état est découpé en documents : profils, recettes, placard, discussion, et 2 par période
   // (p:<id> = planning + liste, pc:<id> = cases cochées, à part pour pouvoir cocher à deux en magasin).
   function toDocs(s = state) {
-    const d = { ...(s.orphans || {}), profiles: s.profiles, recipes: s.recipes, chat: s.chat, pantry: { items: s.pantry, del: s.pantryDel || {} } };
+    const d = { ...(s.orphans || {}), profiles: s.profiles, recipes: s.recipes, chat: s.chat, settings: s.settings, pantry: { items: s.pantry, del: s.pantryDel || {} } };
     for (const p of s.periods) {
       d['p:' + p.id] = { plan: p.plan, list: p.list, extras: p.extras, qty: p.qty };
       d['pc:' + p.id] = { checked: p.checked || {}, at: p.checkedAt || {} };
@@ -133,7 +133,7 @@
     return d;
   }
   function fromDocs(d, curId) {
-    const s = { v: 7, profiles: d.profiles || clone(SEED.profiles), recipes: d.recipes || clone(SEED.recipes), chat: d.chat || seedState().chat,
+    const s = { v: 7, profiles: d.profiles || clone(SEED.profiles), recipes: d.recipes || clone(SEED.recipes), chat: d.chat || seedState().chat, settings: { noCook: [], batch: 2, ...(d.settings || {}) },
       pantry: d.pantry?.items || [], pantryDel: d.pantry?.del || {}, periods: [], orphans: {}, curId: null };
     for (const [k, v] of Object.entries(d)) {
       if (k.startsWith('p:') && v?.plan) { const id = k.slice(2); const c = d['pc:' + id] || {}; s.periods.push({ id, ...v, extras: v.extras || [], qty: v.qty || {}, checked: c.checked || {}, checkedAt: c.at || {} }); }
@@ -241,13 +241,18 @@
 
   function distribute() {
     if (!state.plan.ideas.length) return toast('Ajoute d’abord des idées de menu');
-    let filled = 0; const skipped = [];
+    let filled = 0, empty = 0; const skipped = [];
     // Pots séparés : idées du matin → matin ; idées midi/soir → midi et soir ; collations → collation
     for (const type of TYPES) {
       const keys = slotKeys().filter((k) => mealType(k.split('|')[1]) === type);
       if (!keys.length) continue;
       const ideas = state.plan.ideas.filter((i) => ideaType(i) === type);
       if (!ideas.length) { skipped.push(TYPE_LABEL[type].slice(2).trim().toLowerCase()); continue; }
+      if (type === 'repas') {
+        const res = distributeRepas(keys, ideas); filled += res.filled; empty += res.empty;
+        keys.forEach(ensureSides); keys.forEach((k) => { getSlot(k).custom = {}; });
+        continue;
+      }
       const seq = [];
       while (seq.length < keys.length) {
         const batch = shuffle([...ideas]);
@@ -260,7 +265,64 @@
       keys.forEach((k) => { getSlot(k).custom = {}; }); // nouveau plat : on repart sans différences
     }
     save(); render();
-    toast(skipped.length ? `✨ ${filled} repas remplis · pas d’idée : ${skipped.join(', ')}` : `✨ Idées réparties sur ${filled} repas`);
+    toast((skipped.length ? `✨ ${filled} repas remplis · pas d’idée : ${skipped.join(', ')}` : `✨ Idées réparties sur ${filled} repas`) + (empty ? ` · ${empty} sans cuisine laissé${empty > 1 ? 's' : ''} vide${empty > 1 ? 's' : ''}` : ''));
+  }
+
+  // ---------- batch cooking ----------
+  const DEFAULT_KEEP = 3; // jours de conservation au frigo si la recette ne le précise pas
+  const dayNum = (d) => Math.round(parseIso(d).getTime() / 86400000);
+  const keepOf = (idea) => Math.max(1, +recipeById(idea?.recipeId)?.keepDays || DEFAULT_KEEP);
+  const isNoCook = (d) => (state.settings.noCook || []).includes(parseIso(d).getDay());
+  // Midi / soir : on cuisine une recette pour plusieurs repas proches (dans sa durée de conservation),
+  // en alternant deux plats pour varier (A B A B C D C D…). Les jours sans cuisine ne reçoivent que des restes.
+  function distributeRepas(keys, ideas) {
+    const batch = Math.max(1, +state.settings.batch || 1);
+    let queue = []; const open = []; const reserved = new Set(); let prev = null; let filled = 0, empty = 0;
+    const take = () => {
+      if (!queue.length) queue = shuffle([...ideas]);
+      let i = queue.findIndex((x) => x.id !== prev && !open.some((o) => o.idea.id === x.id));
+      if (i < 0) i = queue.findIndex((x) => x.id !== prev);
+      return queue.splice(Math.max(0, i), 1)[0];
+    };
+    keys.forEach((k, idx) => {
+      const day = k.split('|')[0]; const n = dayNum(day); const noCook = isNoCook(day);
+      for (let i = open.length - 1; i >= 0; i--) if (open[i].left <= 0 || n > open[i].until) open.splice(i, 1);
+      let idea = null;
+      if (noCook) {
+        // Restes : d'abord ceux mis de côté pour ce jour, sinon n'importe lesquels
+        const o = open.filter((x) => x.idea.id !== prev).sort((a, b) => b.reserved - a.reserved || a.until - b.until)[0] || open[0];
+        if (o) { idea = o.idea; o.left--; if (o.reserved > 0) o.reserved--; }
+      } else {
+        const o = open.filter((x) => x.idea.id !== prev && x.left - x.reserved > 0).sort((a, b) => a.last - b.last || a.until - b.until)[0];
+        if (o) { idea = o.idea; o.left--; o.last = idx; }
+        else {
+          idea = take();
+          const until = n + keepOf(idea) - 1;
+          // Portions en plus pour les repas sans cuisine à venir dans la durée de conservation
+          const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until);
+          ahead.forEach(([, j]) => reserved.add(j));
+          const left = (batch - 1) + ahead.length;
+          if (left > 0 && until >= n) open.push({ idea, left, reserved: ahead.length, until, last: idx });
+        }
+      }
+      const sl = getSlot(k);
+      if (idea) { sl.recipeId = idea.recipeId; sl.label = idea.recipeId ? null : idea.label; filled++; }
+      else { sl.recipeId = null; sl.label = null; empty++; }
+      prev = idea ? idea.id : null;
+    });
+    return { filled, empty };
+  }
+  // Ce repas est-il un reste d'une préparation précédente (même plat, encore conservable) ?
+  function isLeftover(k) {
+    const s = state.plan.slots[k]; const name = slotName(s || {}); if (!name || mealType(k.split('|')[1]) !== 'repas') return false;
+    const keys = slotKeys(); const i = keys.indexOf(k); const n = dayNum(k.split('|')[0]);
+    const keep = Math.max(1, +recipeById(s.recipeId)?.keepDays || DEFAULT_KEEP);
+    for (let j = i - 1; j >= 0; j--) {
+      const kk = keys[j]; if (mealType(kk.split('|')[1]) !== 'repas') continue;
+      if (n - dayNum(kk.split('|')[0]) >= keep) break;
+      if (slotName(state.plan.slots[kk] || {}) === name) return true;
+    }
+    return false;
   }
 
   function planStats() {
@@ -426,7 +488,7 @@
     const available = state.recipes.filter((r) => !p.ideas.some((i) => i.recipeId === r.id));
     const mv = ui.moving && state.plan.slots[ui.moving];
     const types = TYPES.filter((t) => slotKeys().some((k) => mealType(k.split('|')[1]) === t));
-    const ideaChip = (i) => `<span class="chip ${i.recipeId ? '' : 'warn'}" title="${i.recipeId ? '' : 'Pas encore de recette : non compté dans la liste'}">${esc(ideaName(i))}<button data-action="rm-idea" data-id="${i.id}" aria-label="Retirer">×</button></span>`;
+    const ideaChip = (i) => `<span class="chip ${i.recipeId ? '' : 'warn'}">${i.recipeId ? esc(ideaName(i)) : `<button class="chip-lab" data-action="idea-recipe" data-id="${i.id}" title="Créer la recette">${esc(ideaName(i))} <small>+ recette</small></button>`}<button data-action="rm-idea" data-id="${i.id}" aria-label="Retirer">×</button></span>`;
     return `${periodBar()}
     <section class="card">
       <h2>📆 Période</h2>
@@ -460,10 +522,10 @@
       }).join('')}
       <div class="add-row">
         <select id="ideaType" class="type-sel" aria-label="Type de repas"><option value="repas">🍽️ Midi/soir</option><option value="matin">☕ Matin</option><option value="collation">🍎 Collation</option></select>
-        <input id="ideaInput" list="recipeList" placeholder="Recette ou idée…" autocomplete="off">
+        <input id="ideaInput" list="recipeList" placeholder="Recette ou idée…" autocomplete="off" autocorrect="off">
         <button class="btn small" data-action="add-idea">Ajouter</button>
       </div>
-      <datalist id="recipeList">${state.recipes.map((r) => `<option value="${esc(r.name)}">`).join('')}</datalist>
+      <datalist id="recipeList">${available.map((r) => `<option value="${esc(r.name)}">${esc(TYPE_LABEL[r.type || 'repas'])}</option>`).join('')}</datalist>
       ${available.length ? `<details class="quick"><summary>Piocher dans mes recettes (${available.length})</summary>
         ${TYPES.map((t) => { const rs = available.filter((r) => (r.type || 'repas') === t); return rs.length ? `<div class="ig-title">${TYPE_LABEL[t]}</div><div class="chips" style="margin-bottom:8px">
           ${rs.map((r) => `<button class="chip add" data-action="quick-idea" data-id="${r.id}">+ ${r.emoji} ${esc(r.name)}</button>`).join('')}</div>` : ''; }).join('')}
@@ -480,7 +542,7 @@
 
     ${days.map((d) => `
       <div class="day">
-        <div class="day-title">${dayLabel(d)}<span class="day-add">${MEALS.filter((m) => !mealsForDay(d).includes(m)).map((m) => `<button data-action="add-meal" data-day="${d}" data-m="${m}" title="Ajouter ce repas à la journée">+ ${MEAL_LABEL[m]}</button>`).join('')}</span></div>
+        <div class="day-title">${dayLabel(d)}${isNoCook(d) ? ' <small class="nocook">🚫 sans cuisine</small>' : ''}<span class="day-add">${MEALS.filter((m) => !mealsForDay(d).includes(m)).map((m) => `<button data-action="add-meal" data-day="${d}" data-m="${m}" title="Ajouter ce repas à la journée">+ ${MEAL_LABEL[m]}</button>`).join('')}</span></div>
         <div class="slots">${mealsForDay(d).map((m) => slotCard(`${d}|${m}`)).join('') || '<p class="muted">Aucun repas prévu ce jour.</p>'}</div>
       </div>`).join('')}
 
@@ -494,6 +556,7 @@
     return `<div class="${cls}" data-slot="${k}" ${name && !ui.moving ? 'draggable="true"' : ''}>
       <div class="slot-head"><span>${MEAL_LABEL[meal]}</span><span class="sh-btns">${name ? `<button class="icon" data-action="move" data-key="${k}" title="Déplacer">⇅</button>` : ''}<button class="icon" data-action="rm-meal" data-key="${k}" title="Retirer ce repas de la journée">×</button></span></div>
       <button class="dish ${name && !r ? 'nor' : ''}" data-action="pick-dish" data-key="${k}">${name ? esc(name) + (r ? '' : ' ⚠️') : '+ Ajouter un plat'}</button>
+      ${name && isLeftover(k) ? '<span class="leftover">♻️ Restes · déjà cuisiné</span>' : ''}
       ${name && hasCustom(s) ? `<button class="custom-line" data-action="pick-dish" data-key="${k}">👥 ${esc(['sim', 'man'].filter((e) => Object.keys(s.custom?.[e] || {}).length).map((e) => `${state.profiles[e].name} : ${Object.values(s.custom[e]).join(', ')}`).join(' · '))}</button>` : ''}
       ${mealType(meal) === 'repas' && name ? `<div class="sides">${Object.entries(SIDES).map(([x, def]) => `<button class="side-t ${s[x] ? 'on' : ''}" data-action="toggle-side" data-key="${k}" data-side="${x}" title="Dessert : ${def.label.toLowerCase()}">${def.emoji} ${def.label}</button>`).join('')}</div>` : ''}
       <div class="eaters">
@@ -653,6 +716,19 @@
       </button></section>`).join('')}`;
   }
 
+  const WD = [[1, 'Lun'], [2, 'Mar'], [3, 'Mer'], [4, 'Jeu'], [5, 'Ven'], [6, 'Sam'], [0, 'Dim']];
+  function cookCard() {
+    const st = state.settings;
+    return `<section class="card">
+      <h2>🍳 Cuisine du foyer</h2>
+      <div class="ig-title">Jours sans cuisine</div>
+      <div class="chips">${WD.map(([n, l]) => `<button class="mt ${st.noCook.includes(n) ? 'on' : ''}" data-action="toggle-nocook" data-wd="${n}">${l}</button>`).join('')}</div>
+      <p class="muted">Ces jours-là, la répartition ne met pas de nouvelle recette : seulement des restes cuisinés avant (sinon le repas reste vide).</p>
+      <div class="ig-title" style="margin-top:14px">Batch cooking : une recette pour</div>
+      <div class="chips">${[1, 2, 3].map((n) => `<button class="mt ${(+st.batch || 1) === n ? 'on' : ''}" data-action="set-batch" data-n="${n}">${n} repas</button>`).join('')}</div>
+      <p class="muted">La répartition regroupe chaque recette sur des repas proches, dans sa durée de conservation, en alternant deux plats pour varier (A B A B…).</p>
+    </section>`;
+  }
   function viewProfils() {
     const card = (pid) => {
       const p = state.profiles[pid];
@@ -665,10 +741,12 @@
         </tr>`).join('')}
         </tbody></table>
         <p class="muted">En grammes${pid === 'invite' ? '' : ' (ml pour l’huile)'}. Les desserts du midi et du soir (laitage, fruit) sont comptés en portions, pas en grammes.</p>
+        <label style="margin-top:10px">Notes sur les besoins<textarea data-change="pnote" data-p="${pid}" rows="3" placeholder="${pid === 'invite' ? 'ex. portion adulte standard' : 'ex. pas de poisson le soir, féculents complets de préférence, intolérance…'}">${esc(p.notes || '')}</textarea></label>
       </section>`;
     };
     return `<div class="demo-note">Valeurs <b>de démo</b>. Remplacez-les par les grammages de vos plans : tout le planning et la liste se recalculent.</div>
       ${card('sim')}${card('man')}${card('invite')}
+      ${cookCard()}
       <section class="card">
         <h2>⚙️ Réglages</h2>
         ${ONLINE ? foyerBlock() : '<p class="muted">Mode local : les données restent sur ce téléphone (partage non configuré).</p>'}
@@ -746,6 +824,7 @@
         <label>Pour le repas<select data-draft="type">${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${(r.type || 'repas') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Étiquettes<input data-draft="tags" value="${esc((r.tags || []).join(', '))}" placeholder="Rapide, Four…"></label>
       </div>
+      <label style="margin-top:10px">Se conserve (jours, au frigo)<input type="number" min="1" max="10" step="1" inputmode="numeric" data-draft="keepDays" value="${r.keepDays ?? ''}" placeholder="${DEFAULT_KEEP} par défaut"></label>
       <h3>Ingrédients</h3>
       <p class="muted" style="margin:-4px 0 8px">La quantité se calcule à partir des besoins de chaque personne : « 100 % des protéines » = toute la part de protéines du repas. Le facteur sert aux équivalences (ex. pommes de terre ×3,5).</p>
       ${r.ingredients.map((ing, i) => {
@@ -958,15 +1037,33 @@
       case 'say': send(d.text); break;
       case 'send': send($('#chatInput').value); break;
       case 'open-recipe': ui.draft = clone(recipeById(d.id)); openSheet('recipe'); break;
+      case 'toggle-nocook': { const n = +d.wd; const a = state.settings.noCook; state.settings.noCook = a.includes(n) ? a.filter((x) => x !== n) : [...a, n]; save(); render(); toast('Pris en compte à la prochaine répartition'); break; }
+      case 'set-batch': state.settings.batch = +d.n; save(); render(); toast('Pris en compte à la prochaine répartition'); break;
+      case 'idea-recipe': {
+        const idea = state.plan.ideas.find((i) => i.id === d.id); if (!idea) break;
+        const t = idea.type || 'repas';
+        ui.draft = { id: 'r' + uid(), type: t, emoji: t === 'matin' ? '☕' : t === 'collation' ? '🍎' : '🍽️', name: idea.label, tags: [], fromIdea: idea.id,
+          ingredients: [{ name: '', cat: t === 'repas' ? 'proteine' : 'laitier', share: 1, factor: 1, rayon: t === 'repas' ? 'BP' : 'CF' }] };
+        openSheet('recipe'); break;
+      }
       case 'new-recipe': ui.draft = { id: 'r' + uid(), type: 'repas', emoji: '🍽️', name: '', tags: [], ingredients: [{ name: '', cat: 'proteine', share: 1, factor: 1, rayon: 'BP' }] }; openSheet('recipe'); break;
       case 'add-ing': ui.draft.ingredients.push({ name: '', cat: 'legume', share: 0.5, factor: 1, rayon: 'FL' }); renderSheet(); break;
       case 'rm-ing': ui.draft.ingredients.splice(+d.i, 1); renderSheet(); break;
       case 'save-recipe': {
         const r = ui.draft; if (!r.name.trim()) return toast('Donne un nom à la recette');
         r.ingredients = r.ingredients.filter((i) => i.name.trim());
+        const fromIdea = r.fromIdea; delete r.fromIdea;
         const idx = state.recipes.findIndex((x) => x.id === r.id);
         if (idx >= 0) state.recipes[idx] = r; else state.recipes.push(r);
-        save(); closeSheet(); render(); toast('Recette enregistrée'); break;
+        // Créée depuis une idée : l'idée et les repas déjà placés utilisent maintenant la recette
+        if (fromIdea && state.plan) {
+          const idea = state.plan.ideas.find((i) => i.id === fromIdea);
+          if (idea) {
+            const label = idea.label; Object.assign(idea, { recipeId: r.id, label: null }); delete idea.type;
+            Object.values(state.plan.slots).forEach((sl) => { if (!sl.recipeId && sl.label === label) { sl.recipeId = r.id; sl.label = null; } });
+          }
+        }
+        save(); closeSheet(); render(); toast(fromIdea ? 'Recette créée et reliée à l’idée ✅' : 'Recette enregistrée'); break;
       }
       case 'recipe-to-idea': { if (!state.plan) return toast('Crée d’abord une période'); const r = ui.draft; if (!state.plan.ideas.some((i) => i.recipeId === r.id)) state.plan.ideas.push({ id: uid(), recipeId: r.id, label: null }); save(); closeSheet(); toast('Ajoutée aux idées'); render(); break; }
       case 'del-recipe': {
@@ -1049,10 +1146,13 @@
       save(); render();
     } else if (d.change === 'need') {
       state.profiles[d.p].needs[d.m][d.c] = Math.max(0, +el.value || 0); save(); render(); toast('Besoins mis à jour');
+    } else if (d.change === 'pnote') {
+      state.profiles[d.p].notes = el.value.trim(); save();
     } else if (d.change === 'pname') {
       state.profiles[d.p].name = el.value.trim() || state.profiles[d.p].name; save(); render();
     } else if (d.draft) {
-      ui.draft[d.draft] = d.draft === 'tags' ? el.value.split(',').map((t) => t.trim()).filter(Boolean) : el.value;
+      if (d.draft === 'keepDays') { if (+el.value > 0) ui.draft.keepDays = Math.round(+el.value); else delete ui.draft.keepDays; }
+      else ui.draft[d.draft] = d.draft === 'tags' ? el.value.split(',').map((t) => t.trim()).filter(Boolean) : el.value;
       if (d.draft === 'type') renderSheet();
     } else if (d.ing !== undefined) {
       const ing = ui.draft.ingredients[+d.ing]; const f = d.f;
