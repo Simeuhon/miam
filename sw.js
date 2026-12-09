@@ -1,7 +1,7 @@
 // Miam : fonctionnement hors ligne.
 // Réseau d'abord (pour toujours avoir la dernière version), copie locale si pas de réseau.
-const CACHE = 'miam-v5';
-const SHELL = ['./', 'index.html', 'style.css?v=5', 'config.js?v=5', 'data.js?v=5', 'sync.js?v=5', 'app.js?v=5', 'manifest.webmanifest', 'icons/icon-192.png',
+const CACHE = 'miam-v6';
+const SHELL = ['./', 'index.html', 'style.css?v=6', 'config.js?v=6', 'data.js?v=6', 'sync.js?v=6', 'app.js?v=6', 'manifest.webmanifest', 'icons/icon-192.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

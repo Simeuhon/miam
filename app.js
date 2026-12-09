@@ -269,12 +269,11 @@
   }
 
   // ---------- batch cooking ----------
-  const DEFAULT_KEEP = 3; // jours de conservation au frigo après la cuisson, si la recette ne le précise pas
+  // Les repas d'une même préparation restent sur des jours proches : au plus 2 jours après la cuisson
+  const BATCH_WINDOW = 2;
   const dayNum = (d) => Math.round(parseIso(d).getTime() / 86400000);
-  const keepDaysOf = (r) => (r && r.keepDays != null && r.keepDays !== '' ? Math.max(0, +r.keepDays) : DEFAULT_KEEP); // 0 = à manger le jour même
-  const keepOf = (idea) => keepDaysOf(recipeById(idea?.recipeId));
   const isNoCook = (d) => (state.settings.noCook || []).includes(parseIso(d).getDay());
-  // Midi / soir : on cuisine une recette pour plusieurs repas proches (dans sa durée de conservation),
+  // Midi / soir : on cuisine une recette pour plusieurs repas sur des jours proches,
   // en alternant deux plats pour varier (A B A B C D C D…). Les jours sans cuisine ne reçoivent que des restes.
   function distributeRepas(keys, ideas) {
     const batch = Math.max(1, +state.settings.batch || 1);
@@ -298,8 +297,8 @@
         if (o) { idea = o.idea; o.left--; o.last = idx; }
         else {
           idea = take();
-          const until = n + keepOf(idea); // cuisiné le jour n, mangeable jusqu'à n + conservation
-          // Portions en plus pour les repas sans cuisine à venir dans la durée de conservation
+          const until = n + BATCH_WINDOW;
+          // Portions en plus pour les repas sans cuisine à venir sur les jours proches
           const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until);
           ahead.forEach(([, j]) => reserved.add(j));
           const left = (batch - 1) + ahead.length;
@@ -317,7 +316,7 @@
   function isLeftover(k) {
     const s = state.plan.slots[k]; const name = slotName(s || {}); if (!name || mealType(k.split('|')[1]) !== 'repas') return false;
     const keys = slotKeys(); const i = keys.indexOf(k); const n = dayNum(k.split('|')[0]);
-    const keep = keepDaysOf(recipeById(s.recipeId));
+    const keep = BATCH_WINDOW;
     for (let j = i - 1; j >= 0; j--) {
       const kk = keys[j]; if (mealType(kk.split('|')[1]) !== 'repas') continue;
       if (n - dayNum(kk.split('|')[0]) > keep) break;
@@ -727,7 +726,7 @@
       <p class="muted">Ces jours-là, la répartition ne met pas de nouvelle recette : seulement des restes cuisinés avant (sinon le repas reste vide).</p>
       <div class="ig-title" style="margin-top:14px">Batch cooking : une recette pour</div>
       <div class="chips">${[1, 2, 3].map((n) => `<button class="mt ${(+st.batch || 1) === n ? 'on' : ''}" data-action="set-batch" data-n="${n}">${n} repas</button>`).join('')}</div>
-      <p class="muted">La répartition regroupe chaque recette sur des repas proches, dans sa durée de conservation, en alternant deux plats pour varier (A B A B…).</p>
+      <p class="muted">Une même préparation revient sur des repas proches (dans les 2 jours), en alternant deux plats pour varier (A B A B…). Choisissez 1 repas pour ne pas regrouper.</p>
     </section>`;
   }
   function viewProfils() {
@@ -825,7 +824,7 @@
         <label>Pour le repas<select data-draft="type">${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${(r.type || 'repas') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Étiquettes<input data-draft="tags" value="${esc((r.tags || []).join(', '))}" placeholder="Rapide, Four…"></label>
       </div>
-      <label style="margin-top:10px">Se conserve au frigo (jours après la cuisson)<input type="number" min="0" max="10" step="1" inputmode="numeric" data-draft="keepDays" value="${r.keepDays ?? ''}" placeholder="${DEFAULT_KEEP} par défaut · 0 = le jour même"></label>
+
       <h3>Ingrédients</h3>
       <p class="muted" style="margin:-4px 0 8px">La quantité se calcule à partir des besoins de chaque personne : « 100 % des protéines » = toute la part de protéines du repas. Le facteur sert aux équivalences (ex. pommes de terre ×3,5).</p>
       ${r.ingredients.map((ing, i) => {
@@ -1152,8 +1151,7 @@
     } else if (d.change === 'pname') {
       state.profiles[d.p].name = el.value.trim() || state.profiles[d.p].name; save(); render();
     } else if (d.draft) {
-      if (d.draft === 'keepDays') { if (el.value !== '' && +el.value >= 0) ui.draft.keepDays = Math.round(+el.value); else delete ui.draft.keepDays; }
-      else ui.draft[d.draft] = d.draft === 'tags' ? el.value.split(',').map((t) => t.trim()).filter(Boolean) : el.value;
+      ui.draft[d.draft] = d.draft === 'tags' ? el.value.split(',').map((t) => t.trim()).filter(Boolean) : el.value;
       if (d.draft === 'type') renderSheet();
     } else if (d.ing !== undefined) {
       const ing = ui.draft.ingredients[+d.ing]; const f = d.f;
