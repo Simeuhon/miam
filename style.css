@@ -239,3 +239,12 @@ table.needs input { text-align: right; padding: 7px 8px; }
 .login .btn { margin-top: 16px; }
 .login-err { color: #B3261E; font-size: 13px; margin-top: 10px; }
 .settings-danger { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.check-row b.red { text-align: right; font-size: 13px; }
+.check-row small b { color: var(--ink); }
+.check-row small b.ok { color: var(--green); }
+.item .q .modtag.buy { color: var(--muted); }
+.from.pan { color: #A0402A !important; }
+.foyer-name { font-weight: 700; font-size: 16px; margin-bottom: 8px; }
+.foyer .members { display: flex; flex-wrap: wrap; gap: 6px; }
+.foyer .invite { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--bg, #FBF6EF); border-radius: 12px; padding: 10px 12px; margin: 12px 0 6px; font-size: 14px; }
+.foyer .invite b { letter-spacing: 2px; font-size: 16px; }

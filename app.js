@@ -1,9 +1,10 @@
 (() => {
   const SEED = window.MIAM_SEED;
   const { RAYONS, CATS, NON_FOOD } = SEED;
-  const STORE = 'miam-v1';
+  const STORE = /[?&]local\b/.test(location.search) ? 'miam-local' : 'miam-v1';
   const CFG = window.MIAM_CONFIG || {};
-  const ONLINE = !!(CFG.supabaseUrl && CFG.supabaseKey && window.supabase && window.MiamSync);
+  // ?local dans l'adresse : mode local, pour tester sans toucher aux données partagées
+  const ONLINE = !!(CFG.supabaseUrl && CFG.supabaseKey && window.supabase && window.MiamSync) && !/[?&]local\b/.test(location.search);
   // Ordre d'affichage : la collation (fin d'après-midi) s'affiche sous le midi et le soir
   const MEALS = ['matin', 'midi', 'soir', 'collation'];
   const MEAL_LABEL = { matin: '☕ Matin', midi: '☀️ Midi', soir: '🌙 Soir' };
@@ -97,6 +98,8 @@
     }
     return out;
   }
+  // Besoin total de la période, sans le détail entre parenthèses (« 12 œufs »)
+  const needText = (it) => fmtQty({ ...it, total: it.need }, false).replace(/ \(.*\)$/, '');
   const dedText = (it, x) => (it.unitWeight ? `${Math.round(x / it.unitWeight * 10) / 10} ${it.unitLabel || 'pièces'}` : fmtAmt(x, it.unit || 'g'));
   const fmtAmt = (x, u) => (UNIT_F[u] && x >= 1000 ? fmtUser(Math.round(x / 10) / 100, u === 'g' ? 'kg' : 'L') : fmtUser(u === 'pièce' || u === 'portion' ? Math.round(x * 10) / 10 : roundQ(x), u));
   // Coche / décoche : ce qui est acheté va au placard (et en ressort si on décoche)
@@ -511,7 +514,7 @@
       it.buy = ov ? { v: ov.v, u: ov.u } : it.covered ? null : autoQty(it);
       const sub = it.from.join(' · ');
       return { ...it, ov, qtyText: ov ? fmtUser(ov.v, ov.u) : it.covered ? '0' : fmtQty(it), qtyPlain: ov ? fmtUser(ov.v, ov.u) : it.covered ? '' : fmtQty(it, false), sub,
-        panNote: it.ded > 0 ? `− ${dedText(it, it.ded)} déjà au placard` : '' };
+        panNote: it.ded > 0 ? `🧺 Besoin ${needText(it)}, dont ${dedText(it, it.ded)} au placard` : '' };
     });
     const extras = state.extras.map((x) => {
       const has = x.v != null && x.v !== '';
@@ -536,7 +539,7 @@
     const al = pantryAlloc(); const cur = al[state.curId] || {};
     const usedBy = (pa) => Object.values(cur).filter((a) => a.pantryId === pa.id);
     const curItems = state.list?.items || [];
-    const usedTxt = (pa) => { const it = curItems.find((i) => cur[i.key]?.pantryId === pa.id); return it ? `− ${dedText(it, cur[it.key].d)} pour cette période` : ''; };
+    const usedTxt = (pa) => { const it = curItems.find((i) => cur[i.key]?.pantryId === pa.id); return it ? `${dedText(it, cur[it.key].d)} prévus pour cette période` : ''; };
     const ps = [...state.pantry].sort((a, b) => (b.v > 0) - (a.v > 0) || a.name.localeCompare(b.name, 'fr'));
     return `
     <section class="card">
@@ -613,13 +616,13 @@
         ${its.map((it) => `<div class="item-wrap ${ui.editQty === it.key ? 'editing' : ''}"><div class="item ${state.checked[it.key] ? 'done' : ''}">
           <label class="item-main"><input type="checkbox" data-change="check" data-key="${it.key}" ${state.checked[it.key] ? 'checked' : ''}>
           <span class="n">${esc(it.name)}<span class="from ${it.extra ? 'manual' : ''}">${esc(it.sub)}</span>${it.panNote ? `<span class="from pan">${it.panNote}</span>` : ''}</span></label>
-          <button class="q ${it.ov ? 'mod' : ''}" data-action="edit-qty" data-key="${it.key}" title="Modifier la quantité">${it.qtyText}<span class="pen">✎</span>${it.ov ? '<small class="modtag">modifié</small>' : ''}</button>
+          <button class="q ${it.ov ? 'mod' : ''}" data-action="edit-qty" data-key="${it.key}" title="Modifier la quantité">${it.qtyText}<span class="pen">✎</span>${it.ov ? '<small class="modtag">modifié</small>' : it.panNote ? '<small class="modtag buy">à acheter</small>' : ''}</button>
           ${it.extra ? `<button class="rm-x" data-action="rm-extra" data-id="${it.id}" aria-label="Supprimer">×</button>` : ''}
         </div>${ui.editQty === it.key ? qtyEditor(it) : ''}</div>`).join('')}
       </section>`).join('')}
     ${fromPantry.length || (L && L.placard.length) ? `<section class="card"><h2>🧺 À vérifier dans le placard</h2>
-      ${fromPantry.length ? `<p class="muted" style="margin-bottom:6px">En rouge : ce que le placard a retiré de la liste. Vérifie que c’est bien là, sinon corrige le placard.</p>
-        ${fromPantry.map((it) => { const pa = state.pantry.find((x) => x.id === it.pantryId); return `<div class="check-row"><span>${esc(it.name)}<small>${it.covered ? 'Rien à acheter' : 'Reste à acheter : ' + it.qtyPlain} · au placard : ${pa ? fmtUser(pa.v, pa.u) : '?'}</small></span><b class="red">− ${dedText(it, it.ded)}</b></div>`; }).join('')}` : ''}
+      ${fromPantry.length ? `<p class="muted" style="margin-bottom:6px">Ces produits sont pris dans le placard, donc en moins (ou plus du tout) dans la liste. Vérifie qu’ils y sont bien, sinon corrige le placard.</p>
+        ${fromPantry.map((it) => { const pa = state.pantry.find((x) => x.id === it.pantryId); return `<div class="check-row"><span>${esc(it.name)}<small>Besoin ${needText(it)} · ${it.covered ? '<b class="ok">rien à acheter ✓</b>' : 'à acheter : <b>' + it.qtyPlain + '</b>'}${pa ? ` · stock ${fmtUser(pa.v, pa.u)}` : ''}</small></span><b class="red">Placard : ${dedText(it, it.ded)}</b></div>`; }).join('')}` : ''}
       ${L && L.placard.length ? `<div class="ig-title" style="margin-top:12px">Épices, sauces & co (sans quantité)</div><div class="chips">${L.placard.map((p) => `<span class="chip add">${esc(p)}</span>`).join('')}</div>` : ''}
       <p class="muted" style="margin-top:10px"><button class="linkbtn" data-action="open-pantry">Ouvrir le placard →</button></p>
     </section>` : ''}
@@ -668,8 +671,7 @@
       ${card('sim')}${card('man')}${card('invite')}
       <section class="card">
         <h2>⚙️ Réglages</h2>
-        ${ONLINE ? `<p class="muted">Connecté : <b>${esc(MiamSync.user?.email || '')}</b> · ${SYNC_LABEL[ui.sync] || ''}</p>
-          <p class="muted">Les deux téléphones connectés à ce compte partagent tout en direct.</p>` : '<p class="muted">Mode local : les données restent sur ce téléphone (partage non configuré).</p>'}
+        ${ONLINE ? foyerBlock() : '<p class="muted">Mode local : les données restent sur ce téléphone (partage non configuré).</p>'}
         <div class="row2" style="margin-top:12px">
           <button class="btn small ghost" data-action="export">⬇️ Exporter</button>
           <button class="btn small ghost" data-action="import">⬆️ Importer</button>
@@ -982,8 +984,15 @@
       }
       case 'export': exportData(); break;
       case 'import': $('#importFile').click(); break;
-      case 'logout': if (confirm('Se déconnecter de ce téléphone ?')) { await MiamSync.signOut(); localStorage.removeItem(STORE); location.reload(); } break;
+      case 'logout': if (confirm('Se déconnecter de ce téléphone ?')) { await MiamSync.signOut(); localStorage.removeItem(STORE); localStorage.removeItem('miam-v1-hid'); location.reload(); } break;
       case 'login': return doLogin();
+      case 'foyer-join': return foyerAction('join');
+      case 'foyer-create': return foyerAction('create');
+      case 'copy-code': {
+        const h = MiamSync.home; const txt = `Rejoins notre foyer sur Miam : ${location.origin + location.pathname}\nCode : ${h.code}`;
+        try { if (navigator.share) await navigator.share({ title: 'Miam', text: txt }); else { await navigator.clipboard.writeText(txt); toast('Invitation copiée'); } } catch (err) {}
+        break;
+      }
       case 'pick-period': state.curId = d.id; ui.moving = null; ui.editQty = null; save(); render(); break;
       case 'new-period': openSheet('period'); break;
       case 'create-period': {
@@ -1031,6 +1040,8 @@
       d.prev = el.value; el.dataset.prev = el.value;
     } else if (d.change === 'check') {
       setChecked(d.key, el.checked, allItems().find((i) => i.key === d.key)); save(); render();
+    } else if (d.change === 'my-name') {
+      MiamSync.setMyName(el.value.trim()).then(() => { toast('Prénom enregistré'); render(); }).catch(() => toast('Pas de réseau, réessaie'));
     } else if (d.change === 'pan-v' || d.change === 'pan-u') {
       const pa = state.pantry.find((x) => x.id === d.id); if (!pa) return; pa.t = Date.now();
       if (d.change === 'pan-v') pa.v = Math.max(0, +el.value || 0);
@@ -1069,6 +1080,17 @@
   document.addEventListener('dragleave', (e) => { e.target.closest?.('.slot')?.classList.remove('drag-over'); });
   document.addEventListener('drop', (e) => { const s = e.target.closest?.('.slot'); if (s) { e.preventDefault(); swap(e.dataTransfer.getData('text/plain'), s.dataset.slot); } });
 
+  function foyerBlock() {
+    const h = MiamSync.home || {}; const me = MiamSync.user;
+    return `<div class="foyer">
+      <div class="foyer-name">🏠 ${esc(h.name || 'Foyer')}</div>
+      <div class="members">${(h.members || []).map((m) => `<span class="chip ${m.user_id === me?.id ? 'cur-side' : 'side'}">${esc(m.display_name || 'Sans prénom')}${m.user_id === me?.id ? ' (moi)' : ''}</span>`).join('')}</div>
+      <label style="margin-top:10px">Mon prénom<input data-change="my-name" value="${esc(h.me || '')}" placeholder="ex. Siméon"></label>
+      <div class="invite"><span>Code pour rejoindre : <b>${esc(h.code || '—')}</b></span><button class="btn small ghost" data-action="copy-code">📤 Inviter</button></div>
+      <p class="muted">Connecté : ${esc(me?.email || '')} · ${SYNC_LABEL[ui.sync] || ''}</p>
+    </div>`;
+  }
+
   // ---------- sauvegarde fichier ----------
   function exportData() {
     const blob = new Blob([JSON.stringify({ app: 'miam', version: 1, exportedAt: new Date().toISOString(), docs: toDocs() }, null, 1)], { type: 'application/json' });
@@ -1104,10 +1126,53 @@
     const email = $('#lgEmail').value.trim(), pw = $('#lgPass').value;
     if (!email || !pw) return toast('E-mail et mot de passe');
     const btn = $('[data-action=login]'); btn.disabled = true; btn.textContent = 'Connexion…';
-    try { await MiamSync.signIn(email, pw); await startSynced(); }
+    try { await MiamSync.signIn(email, pw); await afterAuth(); }
     catch (err) { viewLogin(/invalid/i.test(err.message) ? 'E-mail ou mot de passe incorrect.' : /confirm/i.test(err.message) ? 'Adresse e-mail pas encore confirmée.' : 'Connexion impossible : ' + err.message); }
   }
+  // ---------- foyer ----------
+  async function afterAuth() {
+    let hh = null;
+    try { hh = await MiamSync.loadHousehold(); } catch (e) { return viewLogin('Impossible de joindre le serveur. Vérifie la connexion et réessaie.'); }
+    if (!hh) return viewFoyer();
+    await startSynced();
+  }
+  function viewFoyer(msg) {
+    $('#tabs').innerHTML = ''; $('#subtitle').textContent = MiamSync.user?.email || '';
+    $('#view').innerHTML = `<section class="card login">
+      <div class="big">🏠</div>
+      <h2>Votre foyer</h2>
+      <p class="muted">Les plannings, listes, recettes et le placard appartiennent au foyer : tous ses membres les partagent.</p>
+      ${msg ? `<p class="login-err">${esc(msg)}</p>` : ''}
+    </section>
+    <section class="card">
+      <h2>🔑 Rejoindre un foyer</h2>
+      <p class="muted">Le code est dans Profils → Réglages, sur le téléphone de l’autre membre.</p>
+      <label>Code d’invitation<input id="fjCode" autocomplete="off" autocapitalize="characters" placeholder="ex. 4F7A2C"></label>
+      <label>Mon prénom<input id="fjName" autocomplete="given-name" placeholder="ex. Siméon"></label>
+      <button class="btn primary block" style="margin-top:12px" data-action="foyer-join">Rejoindre</button>
+    </section>
+    <section class="card">
+      <h2>✨ Créer un foyer</h2>
+      <p class="muted">Seulement pour le premier membre. Le foyer démarre avec les données de démo.</p>
+      <label>Nom du foyer<input id="fcName" value="Sim & Man"></label>
+      <label>Mon prénom<input id="fcMe" autocomplete="given-name"></label>
+      <button class="btn ghost block" style="margin-top:12px" data-action="foyer-create">Créer le foyer</button>
+    </section>
+    <p class="muted" style="text-align:center"><button class="linkbtn" data-action="logout">Changer de compte</button></p>`;
+  }
+  async function foyerAction(kind) {
+    try {
+      if (kind === 'join') {
+        const code = $('#fjCode').value.trim(); if (!code) return toast('Indique le code');
+        await MiamSync.joinHousehold(code, $('#fjName').value.trim());
+      } else await MiamSync.createHousehold($('#fcName').value.trim(), $('#fcMe').value.trim());
+      await startSynced();
+    } catch (e) { viewFoyer(e.message || 'Erreur'); }
+  }
+
   async function startSynced() {
+    // Autre foyer que la dernière fois sur ce téléphone : on repart de ses données à lui
+    if (localStorage.getItem('miam-v1-hid') !== MiamSync.home.id) { state = fromDocs({}); localStorage.removeItem(STORE); localStorage.setItem('miam-v1-hid', MiamSync.home.id); }
     MiamSync.listen();
     const rows = await MiamSync.pull();
     // Base vide (tout premier lancement) : on la remplit avec la démo
@@ -1123,8 +1188,8 @@
     MiamSync.init(CFG, { getDocs: () => toDocs(), apply: applyRemote, merge: mergeDoc, mergeable: (k) => k === 'pantry' || k.startsWith('pc:'), status: setSync });
     const user = await MiamSync.currentUser();
     if (!user) return viewLogin();
-    if (hadLocal) { booted = true; render(); } // affichage immédiat depuis le téléphone, puis mise à jour
-    await startSynced();
+    if (hadLocal && localStorage.getItem('miam-v1-hid')) { booted = true; render(); } // affichage immédiat depuis le téléphone, puis mise à jour
+    await afterAuth();
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id === 'lgPass' || e.target.id === 'lgEmail')) { e.preventDefault(); doLogin(); } });
 

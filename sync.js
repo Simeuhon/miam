@@ -2,14 +2,17 @@
 // Les données sont découpées en « documents » (profils, recettes, placard, chaque période…).
 // Chaque document est une ligne de la table miam_docs. On n'envoie que ce qui a changé,
 // et on reçoit en direct (Realtime) ce que l'autre téléphone modifie.
+// Les données appartiennent au foyer : tous les comptes membres du foyer les partagent.
 window.MiamSync = (() => {
-  const SYNCED = 'miam-v1-sync2';
-  let sb = null, user = null, channel = null, timer = null, busy = false, again = false;
+  const SYNCED = 'miam-v1-sync3';
+  let sb = null, user = null, home = null, channel = null, timer = null, busy = false, again = false;
   let hooks = {};
-  // Dernière version connue du serveur pour chaque document (texte JSON)
+  // Dernière version connue du serveur pour chaque document (texte JSON), pour le foyer en cours
   let synced = {};
-  try { synced = JSON.parse(localStorage.getItem(SYNCED)) || {}; } catch (e) { synced = {}; }
-  const keep = () => localStorage.setItem(SYNCED, JSON.stringify(synced));
+  const keep = () => home && localStorage.setItem(SYNCED, JSON.stringify({ hid: home.id, docs: synced }));
+  function loadSynced() {
+    try { const j = JSON.parse(localStorage.getItem(SYNCED)); synced = j && j.hid === home?.id ? j.docs || {} : {}; } catch (e) { synced = {}; }
+  }
   const status = (s) => hooks.status && hooks.status(s);
 
   function init(cfg, h) {
@@ -32,7 +35,40 @@ window.MiamSync = (() => {
     if (channel) await sb.removeChannel(channel);
     channel = null;
     await sb.auth.signOut();
-    user = null; synced = {}; localStorage.removeItem(SYNCED);
+    user = null; home = null; synced = {}; localStorage.removeItem(SYNCED); localStorage.removeItem(HOME);
+  }
+
+  // ---------- foyer ----------
+  const HOME = 'miam-v1-home';
+  async function loadHousehold() {
+    const { data, error } = await sb.from('household_members').select('household_id, display_name, households(id, name, join_code)').eq('user_id', user.id).maybeSingle();
+    if (error) { // hors ligne : on reprend le foyer mémorisé sur ce téléphone
+      try { const c = JSON.parse(localStorage.getItem(HOME)); if (c && c.uid === user.id) { home = c; loadSynced(); return home; } } catch (e) {}
+      throw error;
+    }
+    home = data ? { uid: user.id, id: data.household_id, name: data.households?.name, code: data.households?.join_code, me: data.display_name } : null;
+    if (home) { loadSynced(); await loadMembers(); localStorage.setItem(HOME, JSON.stringify(home)); } else localStorage.removeItem(HOME);
+    return home;
+  }
+  async function loadMembers() {
+    const { data } = await sb.from('household_members').select('user_id, display_name').eq('household_id', home.id);
+    home.members = data || [];
+  }
+  const rpcError = (e) => new Error(String(e.message || e).replace(/^.*?:\s*/, ''));
+  async function createHousehold(name, display) {
+    const { error } = await sb.rpc('create_household', { p_name: name, p_display: display });
+    if (error) throw rpcError(error);
+    return loadHousehold();
+  }
+  async function joinHousehold(code, display) {
+    const { error } = await sb.rpc('join_household', { p_code: code, p_display: display });
+    if (error) throw rpcError(error);
+    return loadHousehold();
+  }
+  async function setMyName(name) {
+    const { error } = await sb.from('household_members').update({ display_name: name }).eq('user_id', user.id);
+    if (error) throw error;
+    home.me = name; await loadMembers(); localStorage.setItem(HOME, JSON.stringify(home));
   }
 
   // Texte JSON à clés triées : pour comparer deux versions sans tenir compte de l'ordre
@@ -63,8 +99,8 @@ window.MiamSync = (() => {
 
   // Tout relire depuis le serveur (démarrage, retour sur l'appli, retour du réseau)
   async function pull() {
-    if (!user) return null;
-    const { data, error } = await sb.from('miam_docs').select('key,data').eq('owner', user.id);
+    if (!user || !home) return null;
+    const { data, error } = await sb.from('miam_docs').select('key,data').eq('household_id', home.id);
     if (error) { status('offline'); return null; }
     const rows = Object.fromEntries(data.map((r) => [r.key, r.data]));
     for (const [k, v] of Object.entries(rows)) receive(k, v);
@@ -75,26 +111,26 @@ window.MiamSync = (() => {
 
   // Envoi des documents modifiés (regroupé, 600 ms après la dernière modification)
   function schedule(delay = 600) {
-    if (!user) return;
+    if (!user || !home) return;
     clearTimeout(timer); status('pending');
     timer = setTimeout(push, delay);
   }
   async function push() {
-    if (!user) return;
+    if (!user || !home) return;
     if (busy) { again = true; return; }
     busy = true;
     try {
       const docs = hooks.getDocs();
       const up = []; const del = [];
-      for (const [k, v] of Object.entries(docs)) { const s = canon(v); if (s !== synced[k]) up.push({ owner: user.id, key: k, data: v, updated_at: new Date().toISOString(), _s: s }); }
+      for (const [k, v] of Object.entries(docs)) { const s = canon(v); if (s !== synced[k]) up.push({ household_id: home.id, key: k, data: v, _s: s }); }
       for (const k of Object.keys(synced)) if (!(k in docs)) del.push(k);
       if (up.length) {
-        const { error } = await sb.from('miam_docs').upsert(up.map(({ _s, ...r }) => r), { onConflict: 'owner,key' });
+        const { error } = await sb.from('miam_docs').upsert(up.map(({ _s, ...r }) => r), { onConflict: 'household_id,key' });
         if (error) throw error;
         up.forEach((r) => { synced[r.key] = r._s; });
       }
       if (del.length) {
-        const { error } = await sb.from('miam_docs').delete().eq('owner', user.id).in('key', del);
+        const { error } = await sb.from('miam_docs').delete().eq('household_id', home.id).in('key', del);
         if (error) throw error;
         del.forEach((k) => delete synced[k]);
       }
@@ -109,14 +145,15 @@ window.MiamSync = (() => {
   }
 
   function listen() {
-    if (channel || !user) return;
-    channel = sb.channel('miam-' + user.id)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'miam_docs', filter: 'owner=eq.' + user.id }, (p) => {
-        if (p.eventType === 'DELETE') receive(p.old.key, null);
-        else receive(p.new.key, p.new.data);
-      })
+    if (channel || !user || !home) return;
+    channel = sb.channel('miam-' + home.id)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'miam_docs', filter: 'household_id=eq.' + home.id }, (p) => receive(p.new.key, p.new.data))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'miam_docs', filter: 'household_id=eq.' + home.id }, (p) => receive(p.new.key, p.new.data))
+      // Les suppressions ne sont pas filtrables côté serveur : on vérifie le foyer ici
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'miam_docs' }, (p) => { if (p.old?.household_id === home.id && p.old.key) receive(p.old.key, null); })
       .subscribe((s) => { if (s === 'SUBSCRIBED') pull(); });
   }
 
-  return { init, currentUser, signIn, signOut, pull, schedule, listen, get user() { return user; }, neverSynced: () => !Object.keys(synced).length };
+  return { init, currentUser, signIn, signOut, pull, schedule, listen, loadHousehold, createHousehold, joinHousehold, setMyName,
+    get user() { return user; }, get home() { return home; }, neverSynced: () => !Object.keys(synced).length };
 })();
