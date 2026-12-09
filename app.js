@@ -376,8 +376,10 @@
     $('#tabs').innerHTML = TABS.map(([id, e, l]) => `<button class="${ui.tab === id ? 'on' : ''}" data-action="tab" data-tab="${id}"><span class="e">${e}</span>${l}${id === 'courses' && stale ? '<i class="dot"></i>' : ''}</button>`).join('');
     const V = { planning: viewPlanning, courses: viewCourses, assistant: viewAssistant, recettes: viewRecettes, profils: viewProfils }[ui.tab];
     $('#view').innerHTML = !hasP && (ui.tab === 'planning' || ui.tab === 'courses') ? (ui.tab === 'courses' && ui.pantry ? periodBar() + pantryButton() + viewPantry() : periodBar() + (ui.tab === 'courses' ? pantryButton() : '') + viewNoPeriod()) : V();
-    $('.pill.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    if (ui.tab === 'assistant') { window.scrollTo(0, document.body.scrollHeight); }
+    // Centre la période choisie dans la rangée, sans faire défiler la page
+    const pill = $('.pill.on'), row = pill?.parentElement;
+    if (row) row.scrollLeft = pill.offsetLeft - row.offsetLeft - (row.clientWidth - pill.clientWidth) / 2;
+    if (ui.tab === 'assistant' && ui.chatBottom) { ui.chatBottom = false; window.scrollTo(0, document.body.scrollHeight); }
   }
 
   function pantryButton() {
@@ -818,6 +820,7 @@
     if (!state.plan) return toast('Crée d’abord une période dans Planning');
     state.chat.push({ who: 'me', text });
     state.chat.push({ who: 'bot', text: assistant(text) });
+    ui.chatBottom = true;
     save(); render();
   }
 
@@ -870,7 +873,7 @@
     const el = e.target.closest('[data-action]'); if (!el) return;
     const d = el.dataset; const k = d.key;
     switch (d.action) {
-      case 'tab': if (d.tab !== 'courses' || ui.tab === 'courses') ui.pantry = false; ui.tab = d.tab; ui.moving = null; render(); window.scrollTo(0, 0); break;
+      case 'tab': if (d.tab !== 'courses' || ui.tab === 'courses') ui.pantry = false; ui.tab = d.tab; ui.moving = null; ui.chatBottom = d.tab === 'assistant'; render(); if (d.tab !== 'assistant') window.scrollTo(0, 0); break;
       case 'add-idea': addIdea($('#ideaInput').value, $('#ideaType').value); break;
       case 'toggle-meal': {
         const on = activeMeals();

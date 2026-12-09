@@ -3,7 +3,7 @@
 // Chaque document est une ligne de la table miam_docs. On n'envoie que ce qui a changé,
 // et on reçoit en direct (Realtime) ce que l'autre téléphone modifie.
 window.MiamSync = (() => {
-  const SYNCED = 'miam-v1-sync';
+  const SYNCED = 'miam-v1-sync2';
   let sb = null, user = null, channel = null, timer = null, busy = false, again = false;
   let hooks = {};
   // Dernière version connue du serveur pour chaque document (texte JSON)
@@ -36,16 +36,17 @@ window.MiamSync = (() => {
   }
 
   // Texte JSON à clés triées : pour comparer deux versions sans tenir compte de l'ordre
+  // (indispensable : la base renvoie les clés dans un autre ordre que celui envoyé)
   const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((kk) => [kk, x[kk]])) : x));
 
   // Un document reçu du serveur.
   // Documents fusionnables (cases cochées, placard) : on fusionne toujours, élément par élément.
   // Autres : on applique, sauf si on a une modification locale pas encore envoyée (elle gagne).
   function receive(key, data) {
-    const s = data == null ? undefined : JSON.stringify(data);
+    const s = data == null ? undefined : canon(data);
     if (s === synced[key]) return false;
     const docs = hooks.getDocs();
-    const local = docs[key] === undefined ? undefined : JSON.stringify(docs[key]);
+    const local = docs[key] === undefined ? undefined : canon(docs[key]);
     const pending = synced[key] !== undefined && local !== synced[key];
     if (s === undefined) delete synced[key]; else synced[key] = s;
     keep();
@@ -85,7 +86,7 @@ window.MiamSync = (() => {
     try {
       const docs = hooks.getDocs();
       const up = []; const del = [];
-      for (const [k, v] of Object.entries(docs)) { const s = JSON.stringify(v); if (s !== synced[k]) up.push({ owner: user.id, key: k, data: v, updated_at: new Date().toISOString(), _s: s }); }
+      for (const [k, v] of Object.entries(docs)) { const s = canon(v); if (s !== synced[k]) up.push({ owner: user.id, key: k, data: v, updated_at: new Date().toISOString(), _s: s }); }
       for (const k of Object.keys(synced)) if (!(k in docs)) del.push(k);
       if (up.length) {
         const { error } = await sb.from('miam_docs').upsert(up.map(({ _s, ...r }) => r), { onConflict: 'owner,key' });
