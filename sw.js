@@ -1,6 +1,6 @@
 // Miam : fonctionnement hors ligne.
 // Réseau d'abord (pour toujours avoir la dernière version), copie locale si pas de réseau.
-const CACHE = 'miam-v7';
+const CACHE = 'miam-v8';
 const SHELL = ['./', 'index.html', 'style.css?v=6', 'config.js?v=6', 'data.js?v=6', 'sync.js?v=6', 'app.js?v=6', 'manifest.webmanifest', 'icons/icon-192.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js'];
 

@@ -205,6 +205,8 @@
     laitier: { emoji: '🥛', label: 'Laitage', listName: 'Yaourts / laitages (desserts)', rayon: 'CF' },
     fruit: { emoji: '🍎', label: 'Fruit', listName: 'Fruits (desserts)', rayon: 'FL' },
   };
+  // Dessert pris ou non par chaque personne (profil), par défaut oui
+  const wantsDessert = (e, meal, side) => state.profiles[e]?.desserts?.[meal]?.[side] !== false;
   function ensureSides(k) {
     const s = getSlot(k); if (mealType(k.split('|')[1]) !== 'repas') return;
     for (const side of Object.keys(SIDES)) if (s[side] === undefined) s[side] = !!state.plan.sides[side];
@@ -347,9 +349,10 @@
       // Desserts midi / soir : une portion de laitage et/ou de fruit par personne
       if (mealType(meal) === 'repas') for (const [side, def] of Object.entries(SIDES)) {
         if (!s[side]) continue;
+        const n = eaters.filter((e) => wantsDessert(e, meal, side)).length; if (!n) continue;
         const key = 'dessert_' + side;
         const it = (items[key] ??= { key, name: def.listName, rayon: def.rayon, unit: 'portion', total: 0, from: ['Desserts midi / soir · à choisir en magasin'] });
-        it.total += eaters.length;
+        it.total += n;
       }
       if (!slotName(s)) continue;
       const r = recipeById(s.recipeId);
@@ -740,7 +743,10 @@
           ${MEALS.map((m) => `<td><input type="number" min="0" step="5" data-change="need" data-p="${pid}" data-m="${m}" data-c="${c}" value="${p.needs[m][c]}"></td>`).join('')}
         </tr>`).join('')}
         </tbody></table>
-        <p class="muted">En grammes${pid === 'invite' ? '' : ' (ml pour l’huile)'}. Les desserts du midi et du soir (laitage, fruit) sont comptés en portions, pas en grammes.</p>
+        <p class="muted">En grammes${pid === 'invite' ? '' : ' (ml pour l’huile)'}. Les desserts du midi et du soir sont comptés en portions, ci-dessous.</p>
+        <div class="dessert-prefs"><b>Desserts pris</b>
+          ${['midi', 'soir'].map((m) => `<div class="dp-row"><span>${MEAL_SHORT[m]}</span>${Object.entries(SIDES).map(([side, def]) => `<button class="mt ${wantsDessert(pid, m, side) ? 'on' : ''}" data-action="toggle-dessert" data-p="${pid}" data-m="${m}" data-side="${side}">${def.emoji} ${def.label}</button>`).join('')}</div>`).join('')}
+        </div>
         <label style="margin-top:10px">Notes sur les besoins<textarea data-change="pnote" data-p="${pid}" rows="3" placeholder="${pid === 'invite' ? 'ex. portion adulte standard' : 'ex. pas de poisson le soir, féculents complets de préférence, intolérance…'}">${esc(p.notes || '')}</textarea></label>
       </section>`;
     };
@@ -1037,6 +1043,11 @@
       case 'say': send(d.text); break;
       case 'send': send($('#chatInput').value); break;
       case 'open-recipe': ui.draft = clone(recipeById(d.id)); openSheet('recipe'); break;
+      case 'toggle-dessert': {
+        const p = state.profiles[d.p]; const v = !wantsDessert(d.p, d.m, d.side);
+        p.desserts = { ...(p.desserts || {}) }; p.desserts[d.m] = { ...(p.desserts[d.m] || {}), [d.side]: v };
+        save(); render(); toast(`${SIDES[d.side].label} ${v ? 'compté' : 'plus compté'} pour ${p.name} (${MEAL_SHORT[d.m].toLowerCase()})`); break;
+      }
       case 'toggle-nocook': { const n = +d.wd; const a = state.settings.noCook; state.settings.noCook = a.includes(n) ? a.filter((x) => x !== n) : [...a, n]; save(); render(); toast('Pris en compte à la prochaine répartition'); break; }
       case 'set-batch': state.settings.batch = +d.n; save(); render(); toast('Pris en compte à la prochaine répartition'); break;
       case 'idea-recipe': {
