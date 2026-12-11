@@ -1203,6 +1203,14 @@
     try {
       const j = JSON.parse(await f.text());
       if (j.app !== 'miam' || !j.docs) throw new Error('format');
+      if (j.partial) { // fichier partiel : ne remplace que les profils fournis et ajoute / met à jour les recettes
+        const P = j.docs.profiles || {}, R = j.docs.recipes || [];
+        const what = [Object.keys(P).length && `les besoins de ${Object.values(P).map((p) => p.name).join(' et ')}`, R.length && `${R.length} recette(s)`].filter(Boolean).join(' et ');
+        if (!confirm(`Mettre à jour ${what} ? Le reste (périodes, listes, placard) ne change pas.`)) return;
+        for (const [id, p] of Object.entries(P)) state.profiles[id] = { ...(state.profiles[id] || {}), ...clone(p) };
+        for (const r of R) { const i = state.recipes.findIndex((x) => x.id === r.id); if (i >= 0) state.recipes[i] = clone(r); else state.recipes.push(clone(r)); }
+        save(); render(); toast('Import effectué ✅'); return;
+      }
       if (!confirm('Remplacer toutes les données actuelles par celles du fichier ? (sur les deux téléphones)')) return;
       replaceState(fromDocs(j.docs)); state.curId = defaultPeriodId(); save(); render(); toast('Données importées ✅');
     } catch (err) { toast('Fichier non reconnu'); }
