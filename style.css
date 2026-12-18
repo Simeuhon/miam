@@ -292,3 +292,5 @@ html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
 
 .max-meals { display: block; margin: 4px 0 8px; font-size: 14px; color: var(--muted, #8A7F72); }
 .max-meals select { margin-top: 4px; width: 100%; }
+.chip .use { background: #fff; color: #8F2F14; border-radius: 99px; padding: 0 6px; font-size: 11px; margin-right: 2px; }
+.chip .use.zero { opacity: .55; }

@@ -272,9 +272,21 @@
   const ideaName = (i) => { const r = recipeById(i.recipeId); return r ? `${r.emoji} ${r.name}` : i.label; };
   const shortSlot = (k) => { const [d, m] = k.split('|'); return `${dayLabel(d, { weekday: 'long' }).toLowerCase()} ${m}`; };
 
+  // Signature des plats de la période : pour vérifier qu'une nouvelle répartition change bien quelque chose
+  const planSig = () => slotKeys().map((k) => { const sl = state.plan.slots[k]; return sl ? (sl.recipeId || sl.label || '') : ''; }).join('|');
   function distribute() {
     if (!state.plan.ideas.length) return toast('Ajoute d’abord des idées de menu');
-    let filled = 0, empty = 0; const skipped = [];
+    const before = planSig(); let res;
+    // Tirage au hasard : on recommence (quelques essais) si on retombe exactement sur la répartition précédente
+    for (let i = 0; i < 12; i++) { res = fillPlan(); if (planSig() !== before) break; }
+    save(); render();
+    const { filled, empty, short, skipped } = res;
+    toast((skipped.length ? `✨ ${filled} repas remplis · pas d’idée : ${skipped.join(', ')}` : `✨ Idées réparties sur ${filled} repas`)
+      + (short ? ` · ${short} vide${short > 1 ? 's' : ''} (limite de repas des recettes atteinte)` : '')
+      + (empty ? ` · ${empty} sans cuisine laissé${empty > 1 ? 's' : ''} vide${empty > 1 ? 's' : ''}` : ''));
+  }
+  function fillPlan() {
+    let filled = 0, empty = 0, short = 0; const skipped = [];
     // On repart de zéro : plats, différences et desserts de la répartition précédente sont effacés
     // (qui mange et les invités sont gardés)
     for (const k of slotKeys()) {
@@ -289,8 +301,8 @@
       const ideas = state.plan.ideas.filter((i) => ideaType(i) === type);
       if (!ideas.length) { skipped.push(TYPE_LABEL[type].slice(2).trim().toLowerCase()); continue; }
       if (type === 'repas') {
-        const res = distributeRepas(keys, ideas); filled += res.filled; empty += res.empty;
-        keys.forEach(ensureSides); keys.forEach((k) => { getSlot(k).custom = {}; });
+        const r = distributeRepas(keys, ideas); filled += r.filled; empty += r.empty; short += r.short;
+        keys.forEach(ensureSides);
         continue;
       }
       const seq = [];
@@ -301,11 +313,8 @@
       }
       keys.forEach((k, i) => { const s = getSlot(k); s.recipeId = seq[i].recipeId; s.label = seq[i].recipeId ? null : seq[i].label; });
       filled += keys.length;
-      if (type === 'repas') keys.forEach(ensureSides); // dessert laitage + fruit
-      keys.forEach((k) => { getSlot(k).custom = {}; }); // nouveau plat : on repart sans différences
     }
-    save(); render();
-    toast((skipped.length ? `✨ ${filled} repas remplis · pas d’idée : ${skipped.join(', ')}` : `✨ Idées réparties sur ${filled} repas`) + (empty ? ` · ${empty} sans cuisine laissé${empty > 1 ? 's' : ''} vide${empty > 1 ? 's' : ''}` : ''));
+    return { filled, empty, short, skipped };
   }
 
   // ---------- batch cooking ----------
@@ -317,9 +326,13 @@
   // en alternant deux plats pour varier (A B A B C D C D…). Les jours sans cuisine ne reçoivent que des restes.
   function distributeRepas(keys, ideas) {
     const batch = Math.max(1, +state.settings.batch || 1);
-    let queue = []; const open = []; const reserved = new Set(); let prev = null; let filled = 0, empty = 0;
+    let queue = []; const open = []; const reserved = new Set(); let prev = null; let filled = 0, empty = 0, short = 0;
+    // Limite de la fiche recette : nombre de repas maximum sur la période (sinon sans limite)
+    const rest = Object.fromEntries(ideas.map((x) => [x.id, Math.max(1, +recipeById(x.recipeId)?.maxMeals || Infinity)]));
     const take = () => {
-      if (!queue.length) queue = shuffle([...ideas]);
+      const ok = ideas.filter((x) => rest[x.id] > 0); if (!ok.length) return null;
+      queue = queue.filter((x) => rest[x.id] > 0);
+      if (!queue.length) queue = shuffle([...ok]);
       let i = queue.findIndex((x) => x.id !== prev && !open.some((o) => o.idea.id === x.id));
       if (i < 0) i = queue.findIndex((x) => x.id !== prev);
       return queue.splice(Math.max(0, i), 1)[0];
@@ -337,22 +350,22 @@
         if (o) { idea = o.idea; o.left--; o.last = idx; }
         else {
           idea = take();
-          const until = n + BATCH_WINDOW;
-          // Nombre de repas maximum pour cette recette (fiche recette), sinon sans limite
-          const cap = Math.max(1, +recipeById(idea.recipeId)?.maxMeals || Infinity);
-          // Portions en plus pour les repas sans cuisine à venir sur les jours proches
-          const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until).slice(0, cap - 1);
-          ahead.forEach(([, j]) => reserved.add(j));
-          const left = Math.min((batch - 1) + ahead.length, cap - 1);
-          if (left > 0 && until >= n) open.push({ idea, left, reserved: ahead.length, until, last: idx });
+          if (idea) {
+            const until = n + BATCH_WINDOW; const cap = rest[idea.id] - 1; // repas encore possibles après celui-ci
+            // Portions en plus pour les repas sans cuisine à venir sur les jours proches
+            const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until).slice(0, cap);
+            ahead.forEach(([, j]) => reserved.add(j));
+            const left = Math.min((batch - 1) + ahead.length, cap);
+            if (left > 0 && until >= n) open.push({ idea, left, reserved: ahead.length, until, last: idx });
+          } else short++;
         }
       }
       const sl = getSlot(k);
-      if (idea) { sl.recipeId = idea.recipeId; sl.label = idea.recipeId ? null : idea.label; filled++; }
-      else { sl.recipeId = null; sl.label = null; empty++; }
+      if (idea) { sl.recipeId = idea.recipeId; sl.label = idea.recipeId ? null : idea.label; filled++; rest[idea.id]--; }
+      else { sl.recipeId = null; sl.label = null; if (noCook) empty++; }
       prev = idea ? idea.id : null;
     });
-    return { filled, empty };
+    return { filled, empty, short };
   }
   // Ce repas est-il un reste d'une préparation précédente (même plat, encore conservable) ?
   function isLeftover(k) {
@@ -534,7 +547,11 @@
     const available = state.recipes.filter((r) => !p.ideas.some((i) => i.recipeId === r.id));
     const mv = ui.moving && state.plan.slots[ui.moving];
     const types = TYPES.filter((t) => slotKeys().some((k) => mealType(k.split('|')[1]) === t));
-    const ideaChip = (i) => `<span class="chip ${i.recipeId ? '' : 'warn'}">${i.recipeId ? esc(ideaName(i)) : `<button class="chip-lab" data-action="idea-recipe" data-id="${i.id}" title="Créer la recette">${esc(ideaName(i))} <small>+ recette</small></button>`}<button data-action="rm-idea" data-id="${i.id}" aria-label="Retirer">×</button></span>`;
+    // Nombre de repas où chaque idée est placée (affiché dès qu'un plat est dans le planning)
+    const used = {}; let anyDish = false;
+    for (const k of slotKeys()) { const sl = p.slots[k]; const key = sl && (sl.recipeId || (sl.label && 'l:' + norm(sl.label))); if (key) { used[key] = (used[key] || 0) + 1; anyDish = true; } }
+    const useCount = (i) => anyDish ? `<b class="use ${used[i.recipeId || 'l:' + norm(i.label || '')] ? '' : 'zero'}">×${used[i.recipeId || 'l:' + norm(i.label || '')] || 0}${recipeById(i.recipeId)?.maxMeals ? `/${recipeById(i.recipeId).maxMeals}` : ''}</b>` : '';
+    const ideaChip = (i) => `<span class="chip ${i.recipeId ? '' : 'warn'}">${useCount(i)}${i.recipeId ? esc(ideaName(i)) : `<button class="chip-lab" data-action="idea-recipe" data-id="${i.id}" title="Créer la recette">${esc(ideaName(i))} <small>+ recette</small></button>`}<button data-action="rm-idea" data-id="${i.id}" aria-label="Retirer">×</button></span>`;
     return `${periodBar()}
     <section class="card">
       <h2>📆 Période</h2>
@@ -897,8 +914,8 @@
         <label>Pour le repas<select data-draft="type">${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${(r.type || 'repas') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Étiquettes<input data-draft="tags" value="${esc((r.tags || []).join(', '))}" placeholder="Rapide, Four…"></label>
       </div>
-      ${(r.type || 'repas') === 'repas' ? `<label class="max-meals">Une préparation va sur au plus
-        <select data-draft="maxMeals"><option value="">sans limite (réglage du foyer)</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+r.maxMeals === n ? 'selected' : ''}>${n} repas</option>`).join('')}</select></label>` : ''}
+      ${(r.type || 'repas') === 'repas' ? `<label class="max-meals">Nombre de repas maximum sur une période
+        <select data-draft="maxMeals"><option value="">sans limite</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+r.maxMeals === n ? 'selected' : ''}>${n} repas</option>`).join('')}</select></label>` : ''}
 
       <h3>Ingrédients</h3>
       <p class="muted" style="margin:-4px 0 8px">La quantité se calcule à partir des besoins de chaque personne : « 100 % des protéines » = toute la part de protéines du repas. Le facteur sert aux équivalences (ex. pommes de terre ×3,5).</p>
@@ -1019,7 +1036,7 @@
     return {
       profils: Object.fromEntries(Object.entries(state.profiles).map(([id, p]) => [id, { nom: p.name, besoins: p.needs, notes: p.notes || '', desserts: p.desserts || null }])),
       reglages: { jours_sans_cuisine: (state.settings.noCook || []).map((n) => ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][n]), repas_par_recette: state.settings.batch },
-      recettes: state.recipes.map((r) => ({ nom: r.name, type: r.type || 'repas', ...(r.maxMeals ? { repas_max_par_preparation: r.maxMeals } : {}), ingredients: r.ingredients.map(ingTxt).join(', ') })),
+      recettes: state.recipes.map((r) => ({ nom: r.name, type: r.type || 'repas', ...(r.maxMeals ? { repas_max_par_periode: r.maxMeals } : {}), ingredients: r.ingredients.map(ingTxt).join(', ') })),
       periodes: sortedPeriods().map((p) => ({ debut: p.plan.start, fin: p.plan.end, en_cours: p.id === state.curId })),
       periode_en_cours: cur,
     };
