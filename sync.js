@@ -154,6 +154,18 @@ window.MiamSync = (() => {
       .subscribe((s) => { if (s === 'SUBSCRIBED') pull(); });
   }
 
-  return { init, currentUser, signIn, signOut, pull, schedule, listen, loadHousehold, createHousehold, joinHousehold, setMyName,
+  // Assistant Claude : appelle la fonction serveur « assistant » (la clé Anthropic reste côté Supabase)
+  async function ask(body) {
+    const { data, error } = await sb.functions.invoke('assistant', { body });
+    if (error) {
+      let msg = error.message;
+      try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch (e) { /* réponse non JSON */ }
+      if (/Failed to send|fetch/i.test(msg)) msg = 'Assistant injoignable (pas de réseau, ou fonction pas encore déployée).';
+      return { error: msg };
+    }
+    return data;
+  }
+
+  return { init, currentUser, signIn, signOut, pull, schedule, listen, loadHousehold, createHousehold, joinHousehold, setMyName, ask,
     get user() { return user; }, get home() { return home; }, neverSynced: () => !Object.keys(synced).length };
 })();

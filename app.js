@@ -41,7 +41,7 @@
       plan: {
         start, end,
         meals: from ? clone(from.plan.meals) : { matin: true, midi: true, soir: true, collation: true },
-        ideas: from ? from.plan.ideas.map((i) => ({ ...i, id: uid() })) : SEED.defaultIdeas.map((id) => ({ id: uid(), recipeId: id, label: null })),
+        ideas: from ? from.plan.ideas.map((i) => ({ ...i, id: uid() })) : SEED.defaultIdeas.filter((id) => state.recipes.some((r) => r.id === id)).map((id) => ({ id: uid(), recipeId: id, label: null })),
         sides: from ? clone(from.plan.sides) : { laitier: true, fruit: true },
         dayMeals: {}, slots: {},
       },
@@ -696,18 +696,32 @@
     <p class="muted" style="text-align:center">Quantités calculées selon les besoins de chacun · touche une quantité pour la modifier</p>`;
   }
   function viewAssistant() {
-    const sugg = [
+    const sugg = ONLINE ? [
+      'Prépare la semaine prochaine avec 6 plats variés et fais la liste',
+      'Man ne mange pas là mercredi midi',
+      'Remplace les salades de pâtes par du taboulé',
+    ] : [
       'Pour la semaine prochaine, remplace les salades de pâtes par du taboulé et mets à jour la liste',
       'Ajoute un invité jeudi soir',
       'Man ne mange pas là mercredi midi',
     ];
+    const msg = (m) => `<div class="msg ${m.who}">${m.photo ? '<span class="msg-photo">📷 Photo</span>' : ''}${esc(m.text)}${m.undo && ui.undo?.id === m.undo ? `<button class="linkbtn undo" data-action="ai-undo">↩️ Annuler ces changements</button>` : ''}${m.undone ? '<small class="undone">Changements annulés</small>' : ''}</div>`;
     return `
-    <div class="demo-note">🧪 <b>Démo V0</b> : l’assistant ne comprend ici que quelques tournures (remplacer un plat, ajouter un invité, absence de Sim ou Man). En V3, c’est Claude qui comprendra n’importe quelle demande.</div>
-    <div class="chat">${state.chat.map((m) => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join('')}</div>
-    <h3>Essaie</h3>
+    ${ONLINE ? '' : '<div class="demo-note">📱 Mode local : l’assistant ne comprend ici que quelques tournures (remplacer un plat, ajouter un invité, absence de Sim ou Man). Connecté, c’est Claude qui répond.</div>'}
+    <div class="chat">${state.chat.map(msg).join('')}${ui.thinking ? '<div class="msg bot thinking">Miam réfléchit<span>.</span><span>.</span><span>.</span></div>' : ''}</div>
+    ${state.chat.length < 4 ? `<h3>Essaie</h3>
     <div class="chips">${sugg.map((s) => `<button class="chip add" data-action="say" data-text="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-    <div class="chat-input"><input id="chatInput" placeholder="Demande quelque chose à Miam…" autocomplete="off"><button class="btn primary small" data-action="send">Envoyer</button></div>`;
+    ${ONLINE ? '<p class="muted">📷 Tu peux aussi joindre une photo : une recette, une liste d’idées, un planning fait à la main…</p>' : ''}` : ''}
+    <div class="chat-input">
+      <div id="chatPhoto" class="chat-photo">${ui.photo ? photoPreview() : ''}</div>
+      <div class="chat-row">
+        ${ONLINE ? '<button class="photo-btn" data-action="ai-photo" aria-label="Joindre une photo">📷</button><input type="file" id="aiPhoto" accept="image/*" hidden>' : ''}
+        <input id="chatInput" placeholder="Demande quelque chose à Miam…" autocomplete="off" ${ui.thinking ? 'disabled' : ''}>
+        <button class="btn primary small" data-action="send" ${ui.thinking ? 'disabled' : ''}>Envoyer</button>
+      </div>
+    </div>`;
   }
+  const photoPreview = () => `<img src="${ui.photo.url}" alt=""><span>Photo jointe</span><button data-action="ai-photo-clear" aria-label="Retirer la photo">✕</button>`;
 
   function viewRecettes() {
     return `
@@ -750,7 +764,7 @@
         <label style="margin-top:10px">Notes sur les besoins<textarea data-change="pnote" data-p="${pid}" rows="3" placeholder="${pid === 'invite' ? 'ex. portion adulte standard' : 'ex. pas de poisson le soir, féculents complets de préférence, intolérance…'}">${esc(p.notes || '')}</textarea></label>
       </section>`;
     };
-    return `<div class="demo-note">Valeurs <b>de démo</b>. Remplacez-les par les grammages de vos plans : tout le planning et la liste se recalculent.</div>
+    return `${state.settings.prod ? '' : `<div class="demo-note">🧪 Vous êtes sur les <b>données de démo</b>. Quand vous êtes prêts : <button class="linkbtn" data-action="leave-demo">Sortir de la démo →</button></div>`}
       ${card('sim')}${card('man')}${card('invite')}
       ${cookCard()}
       <section class="card">
@@ -763,6 +777,7 @@
         <input type="file" id="importFile" accept="application/json,.json" hidden>
         <p class="muted">Sauvegarde complète dans un fichier, à garder ou à réimporter.</p>
         <div class="settings-danger">
+          ${state.settings.prod ? '' : '<button class="btn small primary block" data-action="leave-demo">🚀 Sortir de la démo (vraies données)</button>'}
           <button class="btn small ghost block" data-action="reset">↺ Remettre les données de démo</button>
           <button class="btn small danger block" data-action="wipe">🗑 Tout effacer (repartir de zéro)</button>
           ${ONLINE ? '<button class="btn small ghost block" data-action="logout">Se déconnecter de ce téléphone</button>' : ''}
@@ -903,12 +918,142 @@
     return 'Je ne sais pas encore faire ça dans cette maquette 🙂 Essaie : « remplace X par Y », « ajoute un invité jeudi soir » ou « Man ne mange pas là mardi midi ». En V3, Claude comprendra tout le reste.';
   }
   function send(text) {
-    text = (text || '').trim(); if (!text) return;
+    text = (text || '').trim();
+    if (ONLINE) return askClaude(text);
+    if (!text) return;
     if (!state.plan) return toast('Crée d’abord une période dans Planning');
     state.chat.push({ who: 'me', text });
     state.chat.push({ who: 'bot', text: assistant(text) });
     ui.chatBottom = true;
     save(); render();
+  }
+
+  // ---------- assistant Claude ----------
+  // Photo : réduite sur le téléphone (1568 px max, JPEG) avant l'envoi
+  function loadPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file); const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1568 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        const dataUrl = c.toDataURL('image/jpeg', 0.85);
+        resolve({ media_type: 'image/jpeg', data: dataUrl.split(',')[1], url: dataUrl });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')); };
+      img.src = url;
+    });
+  }
+  // Ce que Claude a besoin de savoir de l'appli (compact)
+  function aiState() {
+    const ingTxt = (i) => i.cat === 'fixe' ? `${i.name} (${i.qty} ${i.unit || ''}/pers.)` : i.cat === 'placard' ? `${i.name} (placard)` : `${i.name} (${i.cat}${+i.share !== 1 ? ' ×' + i.share : ''}${+i.factor !== 1 ? ' f' + i.factor : ''})`;
+    const P = state.plan;
+    let cur = null;
+    if (P) {
+      const days = {};
+      for (const d of dayList()) {
+        days[d] = {};
+        for (const m of mealsForDay(d)) {
+          const sl = P.slots[d + '|' + m];
+          days[d][m] = { plat: sl ? (recipeById(sl.recipeId)?.name || sl.label || null) : null,
+            mangent: sl ? ['sim', 'man'].filter((e) => sl.eaters[e]) : ['sim', 'man'], invites: sl?.guests || 0 };
+        }
+      }
+      cur = { debut: P.start, fin: P.end, repas_planifies: P.meals, idees: P.ideas.map((i) => ({ nom: recipeById(i.recipeId)?.name || i.label, type: ideaType(i) })),
+        planning: days, liste_generee: !!state.list, produits_ajoutes: state.extras.map((x) => x.name) };
+    }
+    return {
+      profils: Object.fromEntries(Object.entries(state.profiles).map(([id, p]) => [id, { nom: p.name, besoins: p.needs, notes: p.notes || '', desserts: p.desserts || null }])),
+      reglages: { jours_sans_cuisine: (state.settings.noCook || []).map((n) => ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][n]), repas_par_recette: state.settings.batch },
+      recettes: state.recipes.map((r) => ({ nom: r.name, type: r.type || 'repas', ingredients: r.ingredients.map(ingTxt).join(', ') })),
+      periodes: sortedPeriods().map((p) => ({ debut: p.plan.start, fin: p.plan.end, en_cours: p.id === state.curId })),
+      periode_en_cours: cur,
+    };
+  }
+  async function askClaude(text) {
+    if (ui.thinking) return;
+    const photo = ui.photo;
+    if (!text && !photo) return;
+    const history = state.chat.slice(-10).map((m) => ({ who: m.who, text: m.text }));
+    state.chat.push({ who: 'me', text: text || 'Lis cette photo', photo: !!photo });
+    ui.photo = null; ui.thinking = true; ui.chatBottom = true; save(); render();
+    let res;
+    try {
+      res = await MiamSync.ask({ text, image: photo ? { media_type: photo.media_type, data: photo.data } : null, state: aiState(), history, today: todayIso() });
+    } catch (e) { res = { error: e.message || 'Connexion impossible' }; }
+    ui.thinking = false;
+    if (res.error) {
+      state.chat.push({ who: 'bot', text: '⚠️ ' + res.error });
+      if (photo) ui.photo = photo; // on garde la photo pour réessayer
+    } else {
+      const before = clone(toDocs()); const curBefore = state.curId;
+      const notes = applyActions(res.actions || []);
+      const changed = (res.actions || []).length > 0;
+      const id = changed ? uid() : null;
+      state.chat.push({ who: 'bot', text: [res.reply, ...notes].filter(Boolean).join('\n'), undo: id });
+      if (changed) ui.undo = { id, docs: before, curId: curBefore };
+    }
+    ui.chatBottom = true; save(); render();
+  }
+  const recipeByName = (n) => { const k = norm(n || ''); return k ? state.recipes.find((r) => norm(r.name) === k) : null; };
+  // Applique les actions renvoyées par Claude ; renvoie les remarques (ce qui n'a pas pu se faire)
+  function applyActions(actions) {
+    const notes = []; let distributed = false, list = false;
+    const inPeriod = (d) => state.plan && d >= state.plan.start && d <= state.plan.end;
+    const slotFor = (a) => {
+      if (!state.plan) { notes.push('⚠️ Pas de période en cours.'); return null; }
+      if (!inPeriod(a.date)) { notes.push(`⚠️ ${a.date} est hors de la période en cours, non modifié.`); return null; }
+      if (!mealsForDay(a.date).includes(a.meal)) ((state.plan.dayMeals[a.date] ??= {})[a.meal] = true);
+      return a.date + '|' + a.meal;
+    };
+    for (const a of actions) {
+      try {
+        switch (a.type) {
+          case 'add_recipe': {
+            const ex = recipeByName(a.name);
+            const r = { id: ex ? ex.id : 'r' + uid(), type: a.recipe_type || 'repas', emoji: a.emoji || '🍽️', name: cap(a.name.trim()), tags: a.tags || [],
+              ingredients: (a.ingredients || []).map((i) => {
+                const o = { name: cap(i.name), cat: i.cat, share: +i.share || (i.cat === 'fixe' || i.cat === 'placard' ? 1 : 0), factor: +i.factor || 1, rayon: RAYONS[i.rayon] ? i.rayon : 'EP' };
+                if (i.cat === 'fixe') { o.qty = +i.qty || 1; o.unit = i.unit || 'pièce'; }
+                else if (CATS[i.cat] && ['g', 'ml'].includes(i.unit)) o.unit = i.unit;
+                if (i.unit_weight) { o.unitWeight = +i.unit_weight; o.unitLabel = i.unit_label || 'pièces'; }
+                if (i.approx) o.approx = +i.approx;
+                return o;
+              }) };
+            if (ex) Object.assign(ex, r); else state.recipes.push(r);
+            if (a.add_to_ideas && state.plan && !state.plan.ideas.some((x) => x.recipeId === r.id)) state.plan.ideas.push({ id: uid(), recipeId: r.id, label: null });
+            break;
+          }
+          case 'add_idea': {
+            if (!state.plan) { notes.push('⚠️ Pas de période en cours pour les idées.'); break; }
+            const r = recipeByName(a.name);
+            if (r ? state.plan.ideas.some((x) => x.recipeId === r.id) : state.plan.ideas.some((x) => norm(x.label || '') === norm(a.name))) break;
+            state.plan.ideas.push(r ? { id: uid(), recipeId: r.id, label: null } : { id: uid(), recipeId: null, label: cap(a.name), type: a.recipe_type || 'repas' });
+            break;
+          }
+          case 'remove_idea': if (state.plan) state.plan.ideas = state.plan.ideas.filter((x) => norm(recipeById(x.recipeId)?.name || x.label || '') !== norm(a.name)); break;
+          case 'set_slot': {
+            const k = slotFor(a); if (!k) break; const sl = getSlot(k); const r = recipeByName(a.name);
+            sl.recipeId = r ? r.id : null; sl.label = r || !a.name ? null : cap(a.name); sl.custom = {}; ensureSides(k); break;
+          }
+          case 'set_eater': { const k = slotFor(a); if (k) getSlot(k).eaters[a.person] = !!a.eats; break; }
+          case 'set_guests': { const k = slotFor(a); if (k) getSlot(k).guests = Math.max(0, Math.round(+a.guests || 0)); break; }
+          case 'add_extra': state.extras.push({ id: uid(), name: cap(a.name), v: a.qty == null ? null : +a.qty, u: a.unit || 'pièce', rayon: RAYONS[a.rayon] ? a.rayon : 'AU' }); break;
+          case 'create_period': {
+            const ok = /^\d{4}-\d{2}-\d{2}$/.test(a.start) && /^\d{4}-\d{2}-\d{2}$/.test(a.end) && a.start <= a.end && a.end <= iso(addDays(parseIso(a.start), 41));
+            if (!ok) { notes.push('⚠️ Dates de période invalides.'); break; }
+            const ov = overlapWith(a.start, a.end);
+            if (ov) { state.curId = ov.id; notes.push(`ℹ️ Une période existe déjà sur ces dates (${shortRange(ov.plan.start, ov.plan.end)}), je l’ai utilisée.`); break; }
+            const np = makePeriod(a.start, a.end); np.plan.ideas = []; state.periods.push(np); state.curId = np.id; break;
+          }
+          case 'distribute': distributed = true; break;
+          case 'generate_list': list = true; break;
+        }
+      } catch (e) { notes.push('⚠️ Une action n’a pas pu être appliquée.'); }
+    }
+    if (distributed && state.plan) distribute();
+    if (list && state.plan) generateList();
+    return notes;
   }
 
   // ---------- partage ----------
@@ -1041,6 +1186,14 @@
       case 'rm-pantry': state.pantryDel[d.id] = Date.now(); state.pantry = state.pantry.filter((x) => x.id !== d.id); save(); render(); break;
       case 'clear-pantry-empty': state.pantry.filter((x) => !(x.v > 0)).forEach((x) => { state.pantryDel[x.id] = Date.now(); }); state.pantry = state.pantry.filter((x) => x.v > 0); save(); render(); break;
       case 'say': send(d.text); break;
+      case 'ai-photo': $('#aiPhoto').click(); break;
+      case 'ai-photo-clear': ui.photo = null; $('#chatPhoto').innerHTML = ''; break;
+      case 'ai-undo': {
+        if (!ui.undo) break; const chat = state.chat; const u = ui.undo; ui.undo = null;
+        replaceState(fromDocs(clone(u.docs), u.curId)); state.chat = chat;
+        const m = chat.find((x) => x.undo === u.id); if (m) m.undone = true;
+        save(); render(); toast('Changements annulés'); break;
+      }
       case 'send': send($('#chatInput').value); break;
       case 'open-recipe': ui.draft = clone(recipeById(d.id)); openSheet('recipe'); break;
       case 'toggle-dessert': {
@@ -1084,7 +1237,13 @@
         save(); closeSheet(); render(); break;
       }
       case 'close': closeSheet(); break;
-      case 'reset': if (confirm('Remettre toutes les données de démo ? Toutes vos données actuelles seront remplacées, sur les deux téléphones.')) { replaceState(fromDocs({})); seedDemo(); ui.tab = 'planning'; render(); toast('Données de démo remises'); } break;
+      case 'reset': if (confirm('Remettre toutes les données de démo ? Toutes vos données actuelles seront remplacées, sur les deux téléphones.')) { replaceState(fromDocs({ settings: { ...state.settings, prod: false } })); seedDemo(); ui.tab = 'planning'; render(); toast('Données de démo remises'); } break;
+      case 'leave-demo': {
+        if (!confirm('Sortir de la démo ? Les périodes, listes, recettes de démo, placard et discussion sont effacés, sur les deux téléphones. Vous gardez les profils actuels (besoins, notes) et la recette du mug cake. Importez d’abord vos vrais besoins si ce n’est pas fait.')) break;
+        replaceState(fromDocs({ profiles: clone(state.profiles), recipes: clone(SEED.realRecipes), settings: { ...state.settings, prod: true } }));
+        state.chat = [{ who: 'bot', text: 'Bienvenue dans le vrai Miam 🎉 Je suis Claude. Envoie-moi tes recettes (en texte ou en photo), tes idées de plats ou un planning fait à la main, et je remplis l’appli.' }];
+        ui.tab = 'planning'; ui.pantry = false; ui.undo = null; save(); render(); toast('C’est parti avec vos vraies données'); break;
+      }
       case 'wipe': {
         if (!confirm('Tout effacer : périodes, listes, recettes, placard et discussion ? Les profils (besoins) sont gardés. Pensez à exporter avant si besoin.')) break;
         const prof = state.profiles; replaceState(fromDocs({ profiles: prof, recipes: [] })); state.chat = seedState().chat;
@@ -1209,6 +1368,11 @@
     toast('Sauvegarde téléchargée');
   }
   document.addEventListener('change', async (e) => {
+    if (e.target.id === 'aiPhoto') {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try { ui.photo = await loadPhoto(f); $('#chatPhoto').innerHTML = photoPreview(); } catch (err) { toast('Photo illisible'); }
+      return;
+    }
     if (e.target.id !== 'importFile') return;
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try {

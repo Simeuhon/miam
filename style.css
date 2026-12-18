@@ -1,6 +1,7 @@
 :root {
   --bg: #FBF6EF; --card: #FFFFFF; --ink: #2B2420; --muted: #8A7F72; --line: #EDE4D8;
   --accent: #E4572E; --accent-soft: #FDE9E2; --green: #2F7D5B; --green-soft: #E3F1EA;
+  --nav-h: 62px;
   --sim: #2F7D5B; --man: #C2497A; --radius: 16px;
   --shadow: 0 1px 2px rgba(60,40,20,.06), 0 4px 14px rgba(60,40,20,.06);
 }
@@ -9,7 +10,7 @@ html, body { margin: 0; background: #EFE6DA; color: var(--ink);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-#app { max-width: 480px; margin: 0 auto; min-height: 100vh; background: var(--bg); padding-bottom: 150px; position: relative; }
+#app { max-width: 480px; margin: 0 auto; min-height: 100vh; background: var(--bg); padding-bottom: calc(150px + env(safe-area-inset-bottom)); position: relative; }
 header.top { padding: 18px 18px 8px; position: sticky; top: 0; background: var(--bg); z-index: 5; }
 .brand { font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
 .brand span { color: var(--accent); }
@@ -122,7 +123,7 @@ details.quick summary { font-size: 13px; color: var(--accent); cursor: pointer; 
 .stat b { color: var(--ink); font-size: 14px; }
 
 /* Barre d'action + onglets */
-.cta-bar { position: fixed; bottom: 68px; left: 50%; transform: translateX(-50%); width: min(100%, 480px); padding: 10px 14px; background: linear-gradient(to top, var(--bg) 70%, rgba(251,246,239,0)); z-index: 6; }
+.cta-bar { position: fixed; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(100%, 480px); padding: 10px 14px; background: linear-gradient(to top, var(--bg) 70%, rgba(251,246,239,0)); z-index: 6; }
 .cta-bar .btn { margin: 0; box-shadow: 0 6px 18px rgba(228,87,46,.35); padding: 14px; font-size: 16px; }
 nav.tabs { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: min(100%, 480px); background: #fff; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(5, 1fr); z-index: 7; padding-bottom: env(safe-area-inset-bottom); }
 nav.tabs button { border: 0; background: none; padding: 9px 0 10px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; }
@@ -204,7 +205,7 @@ table.needs input { text-align: right; padding: 7px 8px; }
 .msg { max-width: 85%; padding: 10px 13px; border-radius: 16px; font-size: 14px; }
 .msg.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
 .msg.bot { align-self: flex-start; background: #fff; box-shadow: var(--shadow); border-bottom-left-radius: 4px; }
-.chat-input { position: fixed; bottom: 68px; left: 50%; transform: translateX(-50%); width: min(100%, 480px); padding: 10px 14px; background: var(--bg); display: flex; gap: 8px; z-index: 6; border-top: 1px solid var(--line); }
+.chat-input { position: fixed; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(100%, 480px); padding: 10px 14px; background: var(--bg); box-sizing: border-box; z-index: 6; border-top: 1px solid var(--line); }
 .demo-note { background: var(--green-soft); color: #1F5A40; font-size: 12px; border-radius: 12px; padding: 9px 12px; margin-bottom: 12px; }
 
 /* Feuille (bottom sheet) */
@@ -263,3 +264,27 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .dessert-prefs { margin-top: 10px; font-size: 14px; }
 .dessert-prefs .dp-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .dessert-prefs .dp-row > span { width: 64px; color: var(--muted, #8A7F72); }
+
+/* Barre d'onglets : hauteur fixe, les barres du dessus se posent dessus */
+nav.tabs button { height: var(--nav-h); box-sizing: border-box; }
+/* Pas de zoom automatique sur iPhone : les champs font au moins 16px */
+input, select, textarea { font-size: 16px !important; }
+html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+
+/* Assistant */
+.chat-row { display: flex; gap: 8px; align-items: center; }
+.chat-row input { flex: 1; }
+.photo-btn { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-size: 20px; padding: 0; }
+.chat-photo:empty { display: none; }
+.chat-photo { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.chat-photo img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.chat-photo button { margin-left: auto; border: 0; background: var(--line); border-radius: 99px; width: 26px; height: 26px; padding: 0; }
+.msg { white-space: pre-line; }
+.msg-photo { display: block; font-size: 12px; opacity: .85; margin-bottom: 2px; }
+.msg .undo { display: block; margin-top: 6px; font-size: 13px; }
+.msg .undone { display: block; margin-top: 6px; color: var(--muted); }
+.msg.thinking span { animation: blink 1.2s infinite; }
+.msg.thinking span:nth-child(2) { animation-delay: .2s; } .msg.thinking span:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+/* plus d'espace en bas de l'assistant : la zone de saisie peut avoir une photo */
+.chat { padding-bottom: 70px; }

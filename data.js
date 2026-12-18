@@ -226,5 +226,7 @@ window.MIAM_SEED = (function () {
     { name: 'Café', rayon: 'EP' }, { name: 'Thé', rayon: 'EP' }, { name: 'Eau gazeuse', rayon: 'EP' },
   ];
 
-  return { RAYONS, NON_FOOD, CATS, recipes, profiles, frequentExtras, commonSwaps, defaultIdeas: ['r13', 'r1', 'r3', 'r2', 'r5', 'r6', 'r9', 'r7', 'b1', 'b2', 'b3', 'c1', 'c2', 'c3'] };
+  // Recettes gardées en sortant de la démo
+  const realRecipes = [{"id": "sim-mugcake", "type": "matin", "emoji": "🧁", "name": "Mug cake banane & chocolat", "tags": ["Matin", "Rapide"], "ingredients": [{"name": "Bananes", "cat": "fruit", "share": 1, "factor": 1, "rayon": "FL", "approx": 120}, {"name": "Flocons d’avoine", "cat": "feculent", "share": 1, "factor": 1, "rayon": "EP"}, {"name": "Œufs", "cat": "proteine", "share": 1, "factor": 1, "rayon": "CF", "unitWeight": 55, "unitLabel": "œufs"}, {"name": "Chocolat noir", "cat": "fixe", "qty": 10, "unit": "g", "share": 1, "factor": 1, "rayon": "EP"}]}];
+  return { RAYONS, NON_FOOD, CATS, recipes, realRecipes, profiles, frequentExtras, commonSwaps, defaultIdeas: ['r13', 'r1', 'r3', 'r2', 'r5', 'r6', 'r9', 'r7', 'b1', 'b2', 'b3', 'c1', 'c2', 'c3'] };
 })();
