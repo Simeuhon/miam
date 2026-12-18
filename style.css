@@ -294,3 +294,13 @@ html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
 .max-meals select { margin-top: 4px; width: 100%; }
 .chip .use { background: #fff; color: #8F2F14; border-radius: 99px; padding: 0 6px; font-size: 11px; margin-right: 2px; }
 .chip .use.zero { opacity: .55; }
+
+/* Téléphone tourné à l'horizontale : l'iPhone ignore le verrouillage du manifeste, on masque l'appli */
+#rotate { display: none; }
+@media (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
+  #rotate { display: flex; position: fixed; inset: 0; z-index: 9999; background: #FBF6EF; align-items: center; justify-content: center; text-align: center; color: #3B2F25; }
+  #rotate p { font-size: 18px; font-weight: 700; margin: 10px 0 4px; }
+  #rotate small { color: #8A7F72; }
+  #rotate .rot-ic { font-size: 44px; transform: rotate(-90deg); }
+  body { overflow: hidden; }
+}
