@@ -778,7 +778,6 @@
         <p class="muted">Sauvegarde complète dans un fichier, à garder ou à réimporter.</p>
         <div class="settings-danger">
           ${state.settings.prod ? '' : '<button class="btn small primary block" data-action="leave-demo">🚀 Sortir de la démo (vraies données)</button>'}
-          <button class="btn small ghost block" data-action="reset">↺ Remettre les données de démo</button>
           <button class="btn small danger block" data-action="wipe">🗑 Tout effacer (repartir de zéro)</button>
           ${ONLINE ? '<button class="btn small ghost block" data-action="logout">Se déconnecter de ce téléphone</button>' : ''}
         </div>
@@ -1237,7 +1236,6 @@
         save(); closeSheet(); render(); break;
       }
       case 'close': closeSheet(); break;
-      case 'reset': if (confirm('Remettre toutes les données de démo ? Toutes vos données actuelles seront remplacées, sur les deux téléphones.')) { replaceState(fromDocs({ settings: { ...state.settings, prod: false } })); seedDemo(); ui.tab = 'planning'; render(); toast('Données de démo remises'); } break;
       case 'leave-demo': {
         if (!confirm('Sortir de la démo ? Les périodes, listes, recettes de démo, placard et discussion sont effacés, sur les deux téléphones. Vous gardez les profils actuels (besoins, notes) et la recette du mug cake. Importez d’abord vos vrais besoins si ce n’est pas fait.')) break;
         replaceState(fromDocs({ profiles: clone(state.profiles), recipes: clone(SEED.realRecipes), settings: { ...state.settings, prod: true } }));
@@ -1457,8 +1455,8 @@
     if (localStorage.getItem('miam-v1-hid') !== MiamSync.home.id) { state = fromDocs({}); localStorage.removeItem(STORE); localStorage.setItem('miam-v1-hid', MiamSync.home.id); }
     MiamSync.listen();
     const rows = await MiamSync.pull();
-    // Base vide (tout premier lancement) : on la remplit avec la démo
-    if (rows && !Object.keys(rows).length && !state.periods.length) { state = fromDocs({}); seedDemo(); }
+    // Base vide (tout premier lancement) : on part de zéro, sans démo
+    if (rows && !Object.keys(rows).length && !state.periods.length) state = fromDocs({ recipes: clone(SEED.realRecipes), settings: { prod: true } });
     if (!state.curId) state.curId = defaultPeriodId();
     booted = true; save(); render();
   }
