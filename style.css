@@ -225,6 +225,7 @@ table.needs input { text-align: right; padding: 7px 8px; }
 .ing-row .ex { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
 .rm { border: 0; background: #FBE9E7; color: #B3261E; border-radius: 8px; height: 28px; }
 .emoji-in { width: 56px !important; text-align: center; font-size: 22px; }
+.emoji-in::placeholder { opacity: .35; }
 #toast { position: fixed; bottom: 140px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 99px; font-size: 14px; opacity: 0; transition: .25s; z-index: 30; pointer-events: none; white-space: nowrap; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 

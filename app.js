@@ -180,6 +180,27 @@
   }
   document.addEventListener('focusout', () => setTimeout(() => { if (renderPending) renderSoon(); }, 50));
 
+  // Emoji de recette : au toucher le champ se vide (l'ancien reste en grisé), on garde le dernier emoji tapé,
+  // et si rien n'est choisi l'ancien revient.
+  const lastGrapheme = (v) => {
+    if (window.Intl?.Segmenter) { const g = [...new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(v)]; return g.length ? g[g.length - 1].segment : ''; }
+    return [...v].slice(-1).join('');
+  };
+  document.addEventListener('focusin', (e) => {
+    const el = e.target; if (!el.classList?.contains('emoji-in')) return;
+    el.dataset.prev = el.value || el.dataset.prev || '🍽️'; el.placeholder = el.dataset.prev; el.value = '';
+  });
+  document.addEventListener('input', (e) => {
+    const el = e.target; if (!el.classList?.contains('emoji-in')) return;
+    const v = lastGrapheme(el.value.trim()); el.value = v;
+    if (v && ui.draft) { ui.draft.emoji = v; el.dataset.prev = v; el.blur(); }
+  });
+  document.addEventListener('focusout', (e) => {
+    const el = e.target; if (!el.classList?.contains('emoji-in')) return;
+    if (!el.value.trim()) el.value = el.dataset.prev || '🍽️';
+    if (ui.draft) ui.draft.emoji = el.value;
+  });
+
   let booted = false;
   let state = (() => { try { const d = JSON.parse(localStorage.getItem(STORE)); return d ? fromDocs(d) : null; } catch (e) { return null; } })();
   const hadLocal = !!state;
@@ -1214,6 +1235,7 @@
       case 'rm-ing': ui.draft.ingredients.splice(+d.i, 1); renderSheet(); break;
       case 'save-recipe': {
         const r = ui.draft; if (!r.name.trim()) return toast('Donne un nom à la recette');
+        r.emoji = (r.emoji || '').trim() || '🍽️';
         r.ingredients = r.ingredients.filter((i) => i.name.trim());
         const fromIdea = r.fromIdea; delete r.fromIdea;
         const idx = state.recipes.findIndex((x) => x.id === r.id);
