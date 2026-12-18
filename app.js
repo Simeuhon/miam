@@ -228,6 +228,16 @@
   };
   // Dessert pris ou non par chaque personne (profil), par défaut oui
   const wantsDessert = (e, meal, side) => state.profiles[e]?.desserts?.[meal]?.[side] !== false;
+  // Dessert d'une personne pour un repas : choix fait sur ce repas, sinon dessert du repas × réglage du profil
+  const takesDessert = (s, e, meal, side) => {
+    const o = s.dess?.[e]?.[side]; if (o !== undefined) return o;
+    return !!s[side] && wantsDessert(e, meal, side);
+  };
+  function clearDess(s, side) {
+    if (!s.dess) return;
+    for (const e of Object.keys(s.dess)) { if (side) delete s.dess[e][side]; if (!side || !Object.keys(s.dess[e]).length) delete s.dess[e]; }
+    if (!Object.keys(s.dess).length) delete s.dess;
+  }
   function ensureSides(k) {
     const s = getSlot(k); if (mealType(k.split('|')[1]) !== 'repas') return;
     for (const side of Object.keys(SIDES)) if (s[side] === undefined) s[side] = !!state.plan.sides[side];
@@ -265,6 +275,13 @@
   function distribute() {
     if (!state.plan.ideas.length) return toast('Ajoute d’abord des idées de menu');
     let filled = 0, empty = 0; const skipped = [];
+    // On repart de zéro : plats, différences et desserts de la répartition précédente sont effacés
+    // (qui mange et les invités sont gardés)
+    for (const k of slotKeys()) {
+      const sl = state.plan.slots[k]; if (!sl) continue;
+      sl.recipeId = null; sl.label = null; sl.custom = {}; clearDess(sl);
+      if (mealType(k.split('|')[1]) === 'repas') for (const side of Object.keys(SIDES)) sl[side] = !!state.plan.sides[side];
+    }
     // Pots séparés : idées du matin → matin ; idées midi/soir → midi et soir ; collations → collation
     for (const type of TYPES) {
       const keys = slotKeys().filter((k) => mealType(k.split('|')[1]) === type);
@@ -321,10 +338,12 @@
         else {
           idea = take();
           const until = n + BATCH_WINDOW;
+          // Nombre de repas maximum pour cette recette (fiche recette), sinon sans limite
+          const cap = Math.max(1, +recipeById(idea.recipeId)?.maxMeals || Infinity);
           // Portions en plus pour les repas sans cuisine à venir sur les jours proches
-          const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until);
+          const ahead = keys.map((x, j) => [x, j]).filter(([x, j]) => j > idx && !reserved.has(j) && isNoCook(x.split('|')[0]) && dayNum(x.split('|')[0]) <= until).slice(0, cap - 1);
           ahead.forEach(([, j]) => reserved.add(j));
-          const left = (batch - 1) + ahead.length;
+          const left = Math.min((batch - 1) + ahead.length, cap - 1);
           if (left > 0 && until >= n) open.push({ idea, left, reserved: ahead.length, until, last: idx });
         }
       }
@@ -363,17 +382,20 @@
   function computeList() {
     const items = {}; const placard = new Set(); const missing = []; let meals = 0;
     for (const k of slotKeys()) {
-      const s = state.plan.slots[k]; if (!s || (!slotName(s) && !s.laitier && !s.fruit)) continue;
+      const s = state.plan.slots[k]; if (!s || (!slotName(s) && !s.laitier && !s.fruit && !s.dess)) continue;
       const meal = k.split('|')[1];
       const eaters = [...['sim', 'man'].filter((e) => s.eaters[e]), ...Array(s.guests || 0).fill('invite')];
       if (!eaters.length) continue;
       // Desserts midi / soir : une portion de laitage et/ou de fruit par personne
+      // Desserts midi / soir : une ligne par personne (portions), les invités ensemble
       if (mealType(meal) === 'repas') for (const [side, def] of Object.entries(SIDES)) {
-        if (!s[side]) continue;
-        const n = eaters.filter((e) => wantsDessert(e, meal, side)).length; if (!n) continue;
-        const key = 'dessert_' + side;
-        const it = (items[key] ??= { key, name: def.listName, rayon: def.rayon, unit: 'portion', total: 0, from: ['Desserts midi / soir · à choisir en magasin'] });
-        it.total += n;
+        for (const e of new Set(eaters)) {
+          const n = e === 'invite' ? (s[side] && wantsDessert('invite', meal, side) ? s.guests || 0 : 0) : (takesDessert(s, e, meal, side) ? 1 : 0);
+          if (!n) continue;
+          const key = `dessert_${side}_${e}`; const who = e === 'invite' ? 'invités' : state.profiles[e].name;
+          const it = (items[key] ??= { key, name: `${def.listName.replace(' (desserts)', '')} · ${who}`, rayon: def.rayon, unit: 'portion', total: 0, from: [] });
+          it.total += n; const lab = `Dessert du ${meal}`; if (!it.from.includes(lab)) it.from.push(lab);
+        }
       }
       if (!slotName(s)) continue;
       const r = recipeById(s.recipeId);
@@ -582,7 +604,7 @@
       <button class="dish ${name && !r ? 'nor' : ''}" data-action="pick-dish" data-key="${k}">${name ? esc(name) + (r ? '' : ' ⚠️') : '+ Ajouter un plat'}</button>
       ${name && isLeftover(k) ? '<span class="leftover">♻️ Restes · déjà cuisiné</span>' : ''}
       ${name && hasCustom(s) ? `<button class="custom-line" data-action="pick-dish" data-key="${k}">👥 ${esc(['sim', 'man'].filter((e) => Object.keys(s.custom?.[e] || {}).length).map((e) => `${state.profiles[e].name} : ${Object.values(s.custom[e]).join(', ')}`).join(' · '))}</button>` : ''}
-      ${mealType(meal) === 'repas' && name ? `<div class="sides">${Object.entries(SIDES).map(([x, def]) => `<button class="side-t ${s[x] ? 'on' : ''}" data-action="toggle-side" data-key="${k}" data-side="${x}" title="Dessert : ${def.label.toLowerCase()}">${def.emoji} ${def.label}</button>`).join('')}</div>` : ''}
+      ${mealType(meal) === 'repas' && name ? `<div class="sides">${Object.entries(SIDES).map(([x, def]) => `<button class="side-t ${s[x] || ['sim', 'man'].some((e) => s.eaters[e] && s.dess?.[e]?.[x]) ? 'on' : ''}" data-action="toggle-side" data-key="${k}" data-side="${x}" title="Dessert : ${def.label.toLowerCase()}">${def.emoji} ${def.label}</button>`).join('')}</div>` : ''}
       <div class="eaters">
         ${['sim', 'man'].map((e) => `<button class="eater ${e} ${s.eaters[e] ? 'on' : ''}" data-action="toggle-eater" data-key="${k}" data-e="${e}">${esc(state.profiles[e].name)}</button>`).join('')}
         <span class="guests" title="Invités"><button data-action="guest" data-key="${k}" data-d="-1">−</button><b>${s.guests || 0}</b><button data-action="guest" data-key="${k}" data-d="1">+</button></span>
@@ -828,13 +850,23 @@
     </div>
     <h3>🍽️ Changer de plat</h3>`;
   }
+  function dessertBlock(k, s) {
+    const meal = k.split('|')[1]; const who = ['sim', 'man'].filter((e) => s.eaters[e]);
+    return `<div class="cust-box">
+      <h3 style="margin-top:4px">🍮 Desserts</h3>
+      ${who.map((e) => `<div class="dp-row"><span>${esc(state.profiles[e].name)}</span>${Object.entries(SIDES).map(([side, def]) => `<button class="mt ${takesDessert(s, e, meal, side) ? 'on' : ''}" data-action="toggle-pdessert" data-key="${k}" data-e="${e}" data-side="${side}">${def.emoji} ${def.label}</button>`).join('')}</div>`).join('') || '<p class="muted">Personne à ce repas.</p>'}
+      ${s.guests ? `<p class="muted" style="margin:6px 0 0">Invités : ${Object.entries(SIDES).filter(([x]) => s[x]).map(([, d]) => d.label.toLowerCase()).join(' + ') || 'pas de dessert'} (boutons du repas).</p>` : ''}
+    </div>`;
+  }
   function sheetDish(k) {
     const s = getSlot(k); const ids = new Set(state.plan.ideas.map((i) => i.recipeId).filter(Boolean));
     const t = mealType(k.split('|')[1]); const same = (r) => (r.type || 'repas') === t;
     const opt = (r) => `<button class="pick ${s.recipeId === r.id ? 'cur' : ''}" data-action="set-dish" data-key="${k}" data-id="${r.id}">${r.emoji} ${esc(r.name)}</button>`;
     const freeIdeas = state.plan.ideas.filter((i) => !i.recipeId && ideaType(i) === t);
     return `<div class="sheet-head"><h2>${dayLabel(k.split('|')[0])} · ${k.split('|')[1]}</h2><button class="close" data-action="close">×</button></div>
+      ${t === 'repas' && slotName(s) ? dessertBlock(k, s) : ''}
       ${recipeById(s.recipeId) ? customBlock(k, s, recipeById(s.recipeId)) : ''}
+      ${t === 'repas' && slotName(s) && !recipeById(s.recipeId) ? '<h3>🍽️ Changer de plat</h3>' : ''}
       <h3>Idées de la période</h3>
       ${freeIdeas.map((i) => `<button class="pick" data-action="set-label" data-key="${k}" data-text="${esc(i.label)}">⚠️ ${esc(i.label)}</button>`).join('')}
       ${state.recipes.filter((r) => ids.has(r.id) && same(r)).map(opt).join('') || (freeIdeas.length ? '' : '<p class="muted">Aucune</p>')}
@@ -865,6 +897,8 @@
         <label>Pour le repas<select data-draft="type">${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${(r.type || 'repas') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Étiquettes<input data-draft="tags" value="${esc((r.tags || []).join(', '))}" placeholder="Rapide, Four…"></label>
       </div>
+      ${(r.type || 'repas') === 'repas' ? `<label class="max-meals">Une préparation va sur au plus
+        <select data-draft="maxMeals"><option value="">sans limite (réglage du foyer)</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+r.maxMeals === n ? 'selected' : ''}>${n} repas</option>`).join('')}</select></label>` : ''}
 
       <h3>Ingrédients</h3>
       <p class="muted" style="margin:-4px 0 8px">La quantité se calcule à partir des besoins de chaque personne : « 100 % des protéines » = toute la part de protéines du repas. Le facteur sert aux équivalences (ex. pommes de terre ×3,5).</p>
@@ -985,7 +1019,7 @@
     return {
       profils: Object.fromEntries(Object.entries(state.profiles).map(([id, p]) => [id, { nom: p.name, besoins: p.needs, notes: p.notes || '', desserts: p.desserts || null }])),
       reglages: { jours_sans_cuisine: (state.settings.noCook || []).map((n) => ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][n]), repas_par_recette: state.settings.batch },
-      recettes: state.recipes.map((r) => ({ nom: r.name, type: r.type || 'repas', ingredients: r.ingredients.map(ingTxt).join(', ') })),
+      recettes: state.recipes.map((r) => ({ nom: r.name, type: r.type || 'repas', ...(r.maxMeals ? { repas_max_par_preparation: r.maxMeals } : {}), ingredients: r.ingredients.map(ingTxt).join(', ') })),
       periodes: sortedPeriods().map((p) => ({ debut: p.plan.start, fin: p.plan.end, en_cours: p.id === state.curId })),
       periode_en_cours: cur,
     };
@@ -1170,10 +1204,18 @@
       case 'guest': { const s = getSlot(k); s.guests = Math.max(0, (s.guests || 0) + +d.d); save(); render(); break; }
       case 'pick-dish': openSheet('dish', k); break;
       case 'set-dish': { const s = getSlot(k); if (s.recipeId !== d.id) s.custom = {}; s.recipeId = d.id; s.label = null; ensureSides(k); save(); closeSheet(); render(); break; }
-      case 'toggle-side': { const s = getSlot(k); s[d.side] = !s[d.side]; save(); render(); break; }
+      case 'toggle-side': {
+        const s = getSlot(k); const on = s[d.side] || ['sim', 'man'].some((e) => s.eaters[e] && s.dess?.[e]?.[d.side]);
+        s[d.side] = !on; clearDess(s, d.side); save(); render(); break;
+      }
+      case 'toggle-pdessert': {
+        const s = getSlot(k); const meal = k.split('|')[1];
+        ((s.dess ??= {})[d.e] ??= {})[d.side] = !takesDessert(s, d.e, meal, d.side);
+        save(); render(); renderSheet(); break;
+      }
       case 'toggle-side-all': {
         const v = !state.plan.sides[d.side]; state.plan.sides[d.side] = v;
-        slotKeys().filter((x) => mealType(x.split('|')[1]) === 'repas').forEach((x) => { if (state.plan.slots[x]) state.plan.slots[x][d.side] = v; });
+        slotKeys().filter((x) => mealType(x.split('|')[1]) === 'repas').forEach((x) => { const sl = state.plan.slots[x]; if (sl) { sl[d.side] = v; clearDess(sl, d.side); } });
         save(); render(); toast(`${SIDES[d.side].label} ${v ? 'ajouté à' : 'retiré de'} tous les midis / soirs`); break;
       }
       case 'custom-all': {
@@ -1236,6 +1278,7 @@
       case 'save-recipe': {
         const r = ui.draft; if (!r.name.trim()) return toast('Donne un nom à la recette');
         r.emoji = (r.emoji || '').trim() || '🍽️';
+        if (+r.maxMeals > 0 && (r.type || 'repas') === 'repas') r.maxMeals = +r.maxMeals; else delete r.maxMeals;
         r.ingredients = r.ingredients.filter((i) => i.name.trim());
         const fromIdea = r.fromIdea; delete r.fromIdea;
         const idx = state.recipes.findIndex((x) => x.id === r.id);

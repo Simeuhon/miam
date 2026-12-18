@@ -263,8 +263,8 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .leftover { display: inline-block; font-size: 11px; color: var(--green); background: var(--green-soft); border-radius: 99px; padding: 2px 8px; margin: 2px 0 4px; }
 .nocook { font-size: 11px; color: #8A5A00; background: #FFF4D6; border-radius: 99px; padding: 2px 7px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 .dessert-prefs { margin-top: 10px; font-size: 14px; }
-.dessert-prefs .dp-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-.dessert-prefs .dp-row > span { width: 64px; color: var(--muted, #8A7F72); }
+.dessert-prefs .dp-row, .cust-box .dp-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.dessert-prefs .dp-row > span, .cust-box .dp-row > span { width: 64px; color: var(--muted, #8A7F72); }
 
 /* Barre d'onglets : hauteur fixe, les barres du dessus se posent dessus */
 nav.tabs button { height: var(--nav-h); box-sizing: border-box; }
@@ -289,3 +289,6 @@ html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
 @keyframes blink { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
 /* plus d'espace en bas de l'assistant : la zone de saisie peut avoir une photo */
 .chat { padding-bottom: 70px; }
+
+.max-meals { display: block; margin: 4px 0 8px; font-size: 14px; color: var(--muted, #8A7F72); }
+.max-meals select { margin-top: 4px; width: 100%; }
